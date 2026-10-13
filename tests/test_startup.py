@@ -46,13 +46,13 @@ class FakeContext:
 async def test_announcement_names_the_model_actually_served():
     """A llama-swap selector answers as the model it loaded, not as its own name."""
     llm = ProbeLLM(served="qwen3.8-flash-next-q2_0")
-    announcer = StartupAnnouncer(settings(local_base_url="http://x:8089/v1", chat_model="qwen3.6-35b-ablit",
+    announcer = StartupAnnouncer(settings(local_base_url="http://x:8089/v1", chat_model="qwen3.8-flash-next-ablit",
                                             owner_number="+33639980030"), llm)
     bot = FakeBot()
 
     await announcer.handle_ready(FakeContext(bot))
 
-    assert llm.calls[0]["model"] == "qwen3.6-35b-ablit"  # asked under its configured name
+    assert llm.calls[0]["model"] == "qwen3.8-flash-next-ablit"  # asked under its configured name
     assert llm.calls[0]["max_tokens"] == 1  # the probe is a cheap one-token call
     text = bot.sent[0][1]
     assert "qwen3.8-flash-next-q2_0" in text
@@ -73,14 +73,14 @@ async def test_announcement_says_openrouter_when_chat_is_not_local():
 
 async def test_probe_failure_still_announces_the_configured_name():
     """A model that is slow to load must not silence the announcement."""
-    announcer = StartupAnnouncer(settings(local_base_url="http://x:8089/v1", chat_model="qwen3.6-35b-ablit",
+    announcer = StartupAnnouncer(settings(local_base_url="http://x:8089/v1", chat_model="qwen3.8-flash-next-ablit",
                                            owner_number="+33639980030"),
                                  ProbeLLM(fail=True))
     bot = FakeBot()
 
     await announcer.handle_ready(FakeContext(bot))
 
-    assert "qwen3.6-35b-ablit" in bot.sent[0][1]
+    assert "qwen3.8-flash-next-ablit" in bot.sent[0][1]
 
 
 async def test_announcement_goes_to_every_allowed_group_and_the_owner():
