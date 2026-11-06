@@ -16,8 +16,9 @@ EnvironmentFile=%h/repos/emoubarak/signal-bot/signal-bot-secrets/bot.env
 Environment=SIGNAL_SERVICE=127.0.0.1:8086
 Environment=DATA_DIR=/app/data
 Environment=TZ=Europe/Paris
-# La page d'administration n'écoute que sur l'adresse Tailscale de la machine (jamais le LAN).
-Environment=ADMIN_HOST=100.64.0.10
+# La page d'administration n'écoute que sur la boucle locale ; `tailscale serve` la publie en HTTPS sur le
+# tailnet : tailscale serve --bg --https=8450 http://127.0.0.1:8450
+Environment=ADMIN_HOST=127.0.0.1
 Environment=ADMIN_PORT=8450
 # La base SQLite et les pièces jointes. Volume nommé : SELinux n'étiquette pas un dossier de ~/repos.
 Volume=signal-bot-data:/app/data
@@ -25,8 +26,6 @@ Volume=signal-bot-data:/app/data
 StopTimeout=75
 
 [Service]
-# Comme llama-swap : attendre que l'adresse Tailscale existe, sinon la page d'administration ne peut pas se lier.
-ExecStartPre=/bin/sh -c 'for i in $(seq 1 900); do ip -4 -o addr show | grep -q " 100.64.0.10/" && exit 0; sleep 1; done; exit 1'
 Restart=always
 RestartSec=5
 
