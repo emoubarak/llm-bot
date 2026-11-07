@@ -63,10 +63,10 @@ You need Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg (voice notes and
 Point `LOCAL_BASE_URL` at any OpenAI-compatible server to keep chat and tool use on your own machine:
 
 ```bash
-LOCAL_BASE_URL=http://100.64.0.10:8089/v1   # llama-swap, llama-server, vLLM, Ollama…
-CHAT_MODEL=qwen3.8-flash-next-ablit              # whatever the server serves; a llama-swap selector loads it on demand
-IMAGE_MODEL=                                    # empty: a text server has no /images endpoint
-TRANSCRIBE_MODEL=                               # empty: it ignores audio input too
+LOCAL_BASE_URL=http://my-host.tailnet-name.ts.net:8089/v1   # llama-swap, llama-server, vLLM, Ollama…
+CHAT_MODEL=qwen3.8-flash-next-ablit                         # whatever the server serves; a llama-swap selector loads it on demand
+IMAGE_MODEL=                                                # empty: a text server has no /images endpoint
+TRANSCRIBE_MODEL=                                           # empty: it ignores audio input too
 OPENROUTER_API_KEY=
 ```
 
