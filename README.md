@@ -23,6 +23,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "Jarvis how much did you cost this month?" | Reports its spend |
 | "Jarvis who won last night?", "Jarvis what is the weather in Lyon tomorrow?" | Searches the web or asks the weather service, then answers from what it found |
 | "Jarvis who talked about a restaurant in Lyon?" | Searches the whole history by keywords, not only the latest messages |
+| "Jarvis what words does each of us say most?", "who talks the most?" | Counts it in code (messages, words, expressions, laughs per member) instead of guessing |
 | "Jarvis remind us to call the plumber tomorrow at 9" | Posts the reminder in the chat at that time, even after a restart. "What reminders are waiting?" lists them, and one can be cancelled |
 | "Jarvis make a meme about Karim being late" | Picks a classic template (Drake, Distracted Boyfriend…), writes the captions and sends the meme |
 | "Jarvis who pays, between Karim, Lina and me?" | Draws at random (coin, dice, one of several options) instead of pretending to |

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from llmbot import prompts, reminders, runtime_config, webtools
+from llmbot import prompts, reminders, runtime_config, stats, webtools
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.context import fmt_time, format_message
@@ -35,6 +35,36 @@ NO_FINAL_ANSWER = MESSAGE_DEFAULTS["msg_lost_in_tools"]  # the default; the page
 _TOOL_MARKUP = re.compile(r"<tool_call>.*?(?:</tool_call>|\Z)|<function=[^>]*>.*?(?:</function>|\Z)", re.S)
 _XML_CALL = re.compile(r"<function=([\w.-]+)>(.*?)(?:</function>|\Z)", re.S)
 _XML_PARAM = re.compile(r"<parameter=([\w.-]+)>\s*(.*?)\s*</parameter>", re.S)
+
+
+# Tics the prompt forbids and a small model keeps (2026-11-29, Inkling 2 Mini): 30 of its 42 replies since the
+# new character opened on "mdr" or "wallah" (Qwen3.8: 1 of 13), and 9 on the asker's name ("Mehdiurge, ok…").
+_INTERJECTION = re.compile(r"^\s*(mdr+|ptdr+|lol|xd|wallah|wesh|wsh|frr|fr[ée]ro|gros|ah+|oh+|bah|ben|bon)\b[\s,.!:;]*",
+                           re.I)
+TIC_MEMORY = 5   # the bot's last replies in the chat whose opening word is not repeated
+
+
+def opener(text: str) -> str:
+    m = _INTERJECTION.match(text or "")
+    return re.sub(r"(.)\1+", r"\1", m.group(1).lower()).replace("é", "e") if m else ""
+
+
+def drop_tics(text: str, asker_names: tuple[str, ...], previous: list[str]) -> str:
+    """`text` without the opening interjection it shares with one of the bot's `previous` replies, nor the
+    asker's name as a salutation ("Mehdiurge, …"; "Mehdiurge: …" opening a list stays). Nothing is dropped
+    when it would leave the reply empty."""
+    out = text
+    for name in asker_names:
+        if name:
+            out = re.sub(rf"^\s*{re.escape(name)}\s*,\s*", "", out, count=1, flags=re.I)
+    tic = opener(out)
+    if tic and tic in {opener(p) for p in previous}:
+        while opener(out) == tic:   # "mdr mdr …"
+            out = _INTERJECTION.sub("", out, count=1)
+    out = out.strip()
+    if not out:
+        return text
+    return out[0].upper() + out[1:] if text.lstrip()[:1].isupper() else out
 
 
 def strip_tool_markup(text: str) -> str:
@@ -67,6 +97,7 @@ HISTORY_OWN_WORDS = 25          # and in what get_history and search_messages re
 OWN_WORDS = 12                  # the bot's earlier replies in the window: their first words only
 MAX_IMAGES = 6                  # images sent to the model in one call, the latest first (3 per message at most)
 PENDING_IMAGE = "pending_image"  # placeholder of an image part, filled in by Agent._load_images
+STATS_SCAN = 5000               # messages member_stats counts on at most (the store keeps 2000 per chat)
 THREAD_TURNS = 7                # the end of the reply chain with the bot: at most 3 of its own replies
 
 
@@ -113,7 +144,7 @@ _LONG_ASK = re.compile(
     r"\br[ée]sum|\br[ée]cap|\bsummar|\bexpliqu|\bexplain|\blistes?\b|\blist\b|\bprofiling\b|\bprofils? de\b"
     r"|d[ée]taill|\banalys|\bcompar|\bconseils\b|\badvice\b|\brecettes?\b|\brecipes?\b|\b[ée]tapes\b|\bsteps\b"
     r"|\btuto(?:s|riel)?\b|\btradui|\btranslat|\bclassement|\bclasse[rsz]?\b|\btop ?\d+|\btier ?list|\branking"
-    r"|\brank\b", re.I)
+    r"|\brank\b|\bchaque membre|\bchacun\b|\beach member|\beveryone\b", re.I)
 _MEDIUM_ASK = re.compile(
     r"\broast|\bclash|\bblagues?\b|\bjokes?\b|\bimite|\bimitate|\bparle[rsz]?\b.{0,15}\bcomme\b|\btalk like"
     r"|\bpo[èe]mes?\b|\bpoems?\b|\bchansons?\b|\bsongs?\b|\bhistoire\b|\bstory\b|\bavis\b|\bopinion"
@@ -123,7 +154,7 @@ _MEDIUM_ASK = re.compile(
     r"|\bideas\b|\bsurnoms\b|\bnicknames\b|\bpunchlines?\b", re.I)
 _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)|\n")
 # tools whose answer is a summary or a read: the reply may be long; a web lookup: at least medium
-_LONG_TOOLS = {"get_history", "search_messages", "read_page"}
+_LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats"}
 
 
 def length_class(text: str, *, with_image: bool = False) -> str:
@@ -214,10 +245,25 @@ SEARCH_MESSAGES_TOOL = {"type": "function", "function": {
                    "capitals do not matter). Use it to find who said what, when, about a topic. get_history only "
                    "reads the latest messages.",
     "parameters": {"type": "object", "properties": {
-        "query": {"type": "string", "description": "Words to look for, e.g. 'restaurant lyon'."},
+        "query": {"type": "string", "description": "Words to look for, e.g. 'restaurant lyon'. May be empty "
+                                                 "with author, to read that member's latest messages."},
+        "author": {"type": "string", "description": "Only the messages WRITTEN by this member (a display name, "
+                                                  "first name or nickname). A name in query finds messages that "
+                                                  "mention it, not the ones that person wrote."},
         "limit": {"type": "integer", "description": "How many matches to return (default 15, max 50)."},
         "since_hours": {"type": "number", "description": "Only look at the last N hours."},
-    }, "required": ["query"]},
+    }},
+}}
+MEMBER_STATS_TOOL = {"type": "function", "function": {
+    "name": "member_stats",
+    "description": "Counts, over the whole stored history of this conversation, what each member writes: number "
+                   "of messages, the words and expressions they use most, their laughs. For any question about "
+                   "who talks most, someone's favourite words or expressions, a member's habits in numbers.",
+    "parameters": {"type": "object", "properties": {
+        "member": {"type": "string", "description": "Only this member (display name, first name or nickname). "
+                                                  "Empty: every member."},
+        "since_hours": {"type": "number", "description": "Only the last N hours. Empty: everything stored."},
+    }},
 }}
 REMIND_TOOL = {"type": "function", "function": {
     "name": "remind",
@@ -284,6 +330,8 @@ def tools_for(settings: Settings) -> list[dict]:
     tools = [GET_HISTORY_TOOL]
     if settings.tool_enabled("search_messages"):
         tools.append(SEARCH_MESSAGES_TOOL)
+    if settings.tool_enabled("member_stats"):
+        tools.append(MEMBER_STATS_TOOL)
     if settings.tool_enabled("remind"):
         tools.extend([REMIND_TOOL, LIST_REMINDERS_TOOL])
     if settings.tool_enabled("remember_who"):
@@ -376,8 +424,10 @@ class Agent:
                 "- image creation and editing are off: if asked for one, simply say so, "
                 "without inventing an image;")
         if s.tool_enabled("search_messages"):
-            can.append("- search_messages to find what someone said earlier by keywords (get_history only reads the "
-                       "latest messages);")
+            can.append("- search_messages to find what someone said earlier by keywords, or what one member wrote "
+                       "(author) (get_history only reads the latest messages);")
+        if s.tool_enabled("member_stats"):
+            can.append("- member_stats to count what each member writes (their messages, words, expressions, laughs);")
         if s.tool_enabled("remember_who"):
             can.append("- remember_who when a message says who somebody is (\"X c'est Y\", a first name, a nickname), "
                        "so you know it next time;")
@@ -436,6 +486,10 @@ class Agent:
         recall = "call get_history" + ("; to find a past message by topic: call search_messages"
                                        if s.tool_enabled("search_messages") else "")
         rules.append(f"- A request to recap, summarize or recall what was said: {recall}.")
+        if s.tool_enabled("member_stats"):
+            rules.append("- Who talks most, someone's most used words or expressions, any count about members: call "
+                         "member_stats and answer only with words and numbers it returned. Never count or guess "
+                         "yourself, never claim you reread or checked anything a tool did not return.")
         if s.web_tools and s.tool_enabled("read_page"):
             rules.append("- A link in the conversation to read or summarize: call read_page.")
         return rules
@@ -499,6 +553,37 @@ class Agent:
         """The chat's people (not the bot) and every display name each one had."""
         return {a: n for a, n in (self.store.names_by_author(chat_id) if self.store else {}).items()
                 if a != self.settings.phone_number and n[0] != self.settings.bot_name}
+
+    def _authors(self, chat_id: str, name: str) -> set[str]:
+        """The members a name designates: one of their display names, or a name on their line of the who-is-who
+        note ("Tronji" for OT), accents and capitals ignored; failing an exact name, the ones whose name starts
+        with it ("Sam" for "Sam Gel")."""
+        want = stats._fold(" ".join(name.split()))
+        members = self._member_names(chat_id)
+        aliases: dict[str, set[str]] = {a: {stats._fold(n) for n in names} for a, names in members.items()}
+        for line in (self.settings.people or "").splitlines():
+            line_names = {stats._fold(re.sub(r"\s*\(.*\)\s*$", "", p).strip()) for p in line.split("=") if p.strip()}
+            for a, known in aliases.items():
+                if known & line_names:
+                    known |= line_names
+        exact = {a for a, known in aliases.items() if want in known}
+        if exact or not want:
+            return exact
+        return {a for a, known in aliases.items() if any(k.startswith(want + " ") or k.startswith(want) and
+                                                         len(want) >= 3 for k in known)}
+
+    def _names_of(self, m: StoredMessage) -> tuple[str, ...]:
+        """Every name of a message's author: display names and their line of the who-is-who note."""
+        names = {m.author_name, *(self._member_names(m.chat_id).get(m.author_id) or [])}
+        folded = {stats._fold(n) for n in names}
+        for line in (self.settings.people or "").splitlines():
+            parts = [re.sub(r"\s*\(.*\)\s*$", "", p).strip() for p in line.split("=") if p.strip()]
+            if folded & {stats._fold(p) for p in parts}:
+                names |= set(parts)
+        return tuple(sorted(n for n in names if n))
+
+    def _member_list(self, chat_id: str) -> str:
+        return ", ".join(n[0] for n in self._member_names(chat_id).values()) or "none known"
 
     def _remember_who(self, raw, about=None, chat_id: str | None = None) -> str:
         """Add "a = b = c (about)" to the who-is-who note, saved like a change from the admin page. A name already
@@ -741,7 +826,11 @@ class Agent:
 
         if name == "search_messages":
             query = str(args.get("query") or "").strip()
-            if not query:
+            author = str(args.get("author") or "").strip()
+            authors = self._authors(req.chat_id, author) if author else None
+            if author and not authors:
+                return f"No member of this chat is called {author}. Members: {self._member_list(req.chat_id)}."
+            if not query and not authors:
                 return "A query is required."
             limit = max(1, min(int(args.get("limit") or 15), 50))
             after = None
@@ -749,10 +838,31 @@ class Agent:
                 after = int((time.time() - float(args["since_hours"]) * 3600) * 1000)
             if req.context_start is not None:  # a /clear forbids reaching past it
                 after = max(after or 0, req.context_start)
-            found = self.store.search(req.chat_id, query, limit=limit, after_ts=after, before_ts=req.thread[-1].ts)
+            found = self.store.search(req.chat_id, query, limit=limit, after_ts=after, before_ts=req.thread[-1].ts,
+                                      author_ids=authors)
+            found = [m for m in found if not self._own(m)] if authors else found
             if not found:
-                return "No message matches those words."
+                return "No message matches those words." if not author else f"No message from {author} matches."
             return "\n".join(self._history_line(m, images) for m in found)
+
+        if name == "member_stats":
+            after = None
+            if args.get("since_hours"):
+                after = int((time.time() - float(args["since_hours"]) * 3600) * 1000)
+            if req.context_start is not None:
+                after = max(after or 0, req.context_start)
+            members = {a: n[0] for a, n in self._member_names(req.chat_id).items()}
+            member = str(args.get("member") or "").strip()
+            if member:
+                wanted = self._authors(req.chat_id, member)
+                if not wanted:
+                    return f"No member of this chat is called {member}. Members: {self._member_list(req.chat_id)}."
+                members = {a: n for a, n in members.items() if a in wanted}
+            msgs = [m for m in self.store.recent(req.chat_id, STATS_SCAN, before_ts=req.thread[-1].ts, after_ts=after)
+                    if not self._own(m)]
+            skip = {stats._fold(n) for n in (self.settings.bot_name, *self.settings.bot_aliases) if n}
+            period = f"since {fmt_time(msgs[0].ts, self.tz)}" if msgs else ""
+            return f"Counted on {len(msgs)} messages {period}:\n" + stats.member_report(msgs, members, skip=skip)
 
         if name == "remind":
             message = str(args.get("message") or "").strip()
@@ -924,6 +1034,13 @@ class Agent:
         # the model sometimes copies the "[HH:MM] Name : " header of the transcript it was shown
         result.text = re.sub(rf"^\s*(\[\d{{1,2}}:\d{{2}}\]\s*)?{re.escape(self.settings.bot_name)}\s*:\s*", "",
                              result.text, flags=re.IGNORECASE)
+        if result.text.strip() and asked is not None:
+            previous = [m.text for m in self.store.recent(req.chat_id, 60, before_ts=asked.ts + 1)
+                        if self._own(m) and m.text][-TIC_MEMORY:] if self.store else []
+            tidy = drop_tics(result.text, self._names_of(asked), previous)
+            if tidy != result.text:
+                logger.info("tic dropped: %r -> %r", result.text[:40], tidy[:40])
+                result.text = tidy
         problem = answer_problem(result.text, self.settings.bot_name, recent, names)
         if problem:  # still wrong after the second try: silence rather than the transcript or the reasoning
             logger.warning("answer rejected again (%s), not posted: %s", problem, result.text[:120])

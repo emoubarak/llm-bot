@@ -6,6 +6,7 @@ author): that is Signal's own message identity, and what a quote points to.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 import sqlite3
 import time
@@ -254,15 +255,18 @@ class Store:
     # ── search ──────────────────────────────────────────────────────────────
 
     def search(self, chat_id: str, query: str, *, limit: int = 20, after_ts: int | None = None,
-               before_ts: int | None = None, scan: int = 5000) -> list[StoredMessage]:
-        """Messages of a chat containing every word of `query`, case and accents ignored, newest `limit`
-        in reading order. Looks through the last `scan` messages: plenty for a group, and a LIKE would not
-        fold accents."""
-        words = [w for w in _fold(query).split() if w]
-        if not words:
+               before_ts: int | None = None, scan: int = 5000,
+               author_ids: set[str] | None = None) -> list[StoredMessage]:
+        """Messages of a chat containing every word of `query` at the start of a word, case and accents
+        ignored ("ot" finds "OT", not "mot" or "trop"), newest `limit` in reading order; `author_ids`: only
+        theirs, and `query` may then be empty. Looks through the last `scan` messages: plenty for a group, and a
+        LIKE would not fold accents."""
+        words = [re.compile(r"(?<!\w)" + re.escape(w)) for w in _fold(query).split() if w]
+        if not words and not author_ids:
             return []
         hits = [m for m in reversed(self.recent(chat_id, scan, before_ts=before_ts, after_ts=after_ts))
-                if (t := _fold(m.text)) and all(w in t for w in words)]
+                if (author_ids is None or m.author_id in author_ids)
+                and (t := _fold(m.text)) and all(w.search(t) for w in words)]
         return list(reversed(hits[:limit]))
 
     # ── reminders ───────────────────────────────────────────────────────────
