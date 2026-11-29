@@ -29,6 +29,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "Jarvis who pays, between Karim, Lina and me?" | Draws at random (coin, dice, one of several options) instead of pretending to |
 | "Jarvis read this" + a link | Reads the page and summarises it |
 | "Jarvis we are 7, the bill is 214.60, how much each?" | Computes it exactly instead of guessing |
+| "Jarvis who is the most religious of us?" | Reads everyone's messages by meaning (needs `EMBED_MODEL`) and answers with the share of each one's messages and a quote as proof, not with who writes most |
 | "Jarvis limite-toi à deux phrases par message" | Keeps to it in that chat until told "tu peux faire des longues réponses"; "en 4 lignes" holds for that reply only |
 | `/clear` (the owner, in any chat) | Forgets what was said before, so an old conversation stops colouring its answers |
 
@@ -106,6 +107,7 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `DISABLED_TOOLS` | empty | Tools switched off, comma separated (the admin page edits this) |
 | `WEB_TOOLS` | `true` | Offer the free tools: web search, reading a link, weather, time in another timezone, calculator |
 | `KLIPY_API_KEY` | empty | Free key from [partner.klipy.com](https://partner.klipy.com): turns on `send_gif`, reaction GIFs (empty = off) |
+| `EMBED_MODEL`, `EMBED_BASE_URL` | empty | An embedding model (e.g. `embeddinggemma-2` on llama-swap; base URL defaults to `LOCAL_BASE_URL`): turns on `rank_members`, which answers "who is the most X" from what each member's messages mean, as a share of their messages, so the one who writes most does not win. Embeddings are kept in the database |
 | `CHANGELOG_REPO` | empty | A GitHub repository (`owner/name`, public): every ticket closed as done is announced in the groups as a satirical patch note in the bot's voice, within 10 minutes. Empty = off |
 | `CHANGELOG_CHATS` | the groups where the bot spoke in the last 30 days | Chats that get the patch notes, comma-separated |
 | `ATTACHMENT_RETENTION_DAYS` | `30` | Attachments older than this are deleted at startup |

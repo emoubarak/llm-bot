@@ -57,6 +57,15 @@ CREATE TABLE IF NOT EXISTS reminders (
 );
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders (done, due_ts);
 
+CREATE TABLE IF NOT EXISTS embeddings (
+    chat_id    TEXT    NOT NULL,
+    ts         INTEGER NOT NULL,
+    author_id  TEXT    NOT NULL,
+    model      TEXT    NOT NULL,
+    vec        BLOB    NOT NULL,
+    PRIMARY KEY (chat_id, ts, author_id, model)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -232,6 +241,16 @@ class Store:
             (chat_id, author_id),
         ).fetchone()
         return row["author_name"] if row else None
+
+    def embeddings(self, chat_id: str, model: str) -> dict[tuple[int, str], bytes]:
+        """The message embeddings of a chat made by `model`, by (ts, author)."""
+        return {(r["ts"], r["author_id"]): r["vec"] for r in self._db.execute(
+            "SELECT ts, author_id, vec FROM embeddings WHERE chat_id=? AND model=?", (chat_id, model))}
+
+    def save_embeddings(self, model: str, rows: list[tuple[str, int, str, bytes]]) -> None:
+        self._db.executemany("INSERT OR REPLACE INTO embeddings VALUES (?,?,?,?,?)",
+                             [(c, ts, a, model, v) for c, ts, a, v in rows])
+        self._db.commit()
 
     def chats_with_bot_since(self, ts: int) -> list[str]:
         """The chats where the bot posted since `ts`."""

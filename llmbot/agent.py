@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from llmbot import checks, prompts, reminders, runtime_config, stats, webtools
+from llmbot import checks, meaning, prompts, reminders, runtime_config, stats, webtools
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.context import fmt_time, format_message
@@ -259,6 +259,16 @@ SEARCH_MESSAGES_TOOL = {"type": "function", "function": {
         "since_hours": {"type": "number", "description": "Only look at the last N hours."},
     }},
 }}
+RANK_MEMBERS_TOOL = {"type": "function", "function": {
+    "name": "rank_members",
+    "description": "For \"who is the most X\", \"who would most likely X\" about the members: reads every member's "
+                   "messages by meaning and returns, per member, how much of what they write is close to X (a share, "
+                   "so writing more does not win) and their closest messages quoted, for you to judge.",
+    "parameters": {"type": "object", "properties": {
+        "trait": {"type": "string", "description": "The trait, in a few words, in French, spelled out: \"musulman "
+                                                  "pratiquant, très religieux\", \"gay\", \"obsédé par le démiurge\"."},
+    }, "required": ["trait"]},
+}}
 MEMBER_STATS_TOOL = {"type": "function", "function": {
     "name": "member_stats",
     "description": "Counts, over the whole stored history of this conversation, what each member writes: number "
@@ -337,6 +347,8 @@ def tools_for(settings: Settings) -> list[dict]:
         tools.append(SEARCH_MESSAGES_TOOL)
     if settings.tool_enabled("member_stats"):
         tools.append(MEMBER_STATS_TOOL)
+    if settings.embed_model and settings.tool_enabled("rank_members"):
+        tools.append(RANK_MEMBERS_TOOL)
     if settings.tool_enabled("remind"):
         tools.extend([REMIND_TOOL, LIST_REMINDERS_TOOL])
     if settings.tool_enabled("remember_who"):
@@ -433,6 +445,8 @@ class Agent:
                        "(author) (get_history only reads the latest messages);")
         if s.tool_enabled("member_stats"):
             can.append("- member_stats to count what each member writes (their messages, words, expressions, laughs);")
+        if s.embed_model and s.tool_enabled("rank_members"):
+            can.append("- rank_members for \"who is the most X\" in the group, by what their messages mean;")
         if s.tool_enabled("remember_who"):
             can.append("- remember_who when a message says who somebody is (\"X c'est Y\", a first name, a nickname), "
                        "so you know it next time;")
@@ -492,9 +506,14 @@ class Agent:
                                        if s.tool_enabled("search_messages") else "")
         rules.append(f"- A request to recap, summarize or recall what was said: {recall}.")
         if s.tool_enabled("member_stats"):
-            rules.append("- Who talks most, someone's most used words or expressions, any count about members: call "
+            rules.append("- Who talks most, someone's most used words or expressions, how many messages: call "
                          "member_stats and answer only with words and numbers it returned. Never count or guess "
                          "yourself, never claim you reread or checked anything a tool did not return.")
+        if s.embed_model and s.tool_enabled("rank_members"):
+            rules.append("- Who is the most X, who would most likely do X (a trait, a habit, a vibe, not a count): call "
+                         "rank_members with X, then decide from what the quoted messages MEAN, with one or two of them "
+                         "as proof. Mocking or joking about X is not being X. Never pick someone because they write "
+                         "the most or say a word most often, and never use member_stats for it.")
         if s.web_tools and s.tool_enabled("read_page"):
             rules.append("- A link in the conversation to read or summarize: call read_page.")
         return rules
@@ -891,6 +910,25 @@ class Agent:
             skip = {stats._fold(n) for n in (self.settings.bot_name, *self.settings.bot_aliases) if n}
             period = f"since {fmt_time(msgs[0].ts, self.tz)}" if msgs else ""
             return f"Counted on {len(msgs)} messages {period}:\n" + stats.member_report(msgs, members, skip=skip)
+
+        if name == "rank_members":
+            trait = " ".join(str(args.get("trait") or "").split())[:120]
+            if not trait:
+                return "A trait is required."
+            if not self.settings.embed_model:
+                return "This tool is not set up (no embedding model)."
+            members = {a: n[0] for a, n in self._member_names(req.chat_id).items()}
+            msgs = [m for m in self.store.recent(req.chat_id, STATS_SCAN, before_ts=req.thread[-1].ts,
+                                                 after_ts=req.context_start) if not self._own(m)]
+            embedder = meaning.Embedder(self.settings.embed_base_url or self.settings.local_base_url
+                                        or "https://openrouter.ai/api/v1", self.settings.embed_model,
+                                        "" if (self.settings.embed_base_url or self.settings.local_base_url)
+                                        else self.settings.openrouter_api_key)
+            try:
+                return await meaning.rank(self.store, embedder, msgs, members, trait)
+            except Exception as e:   # the embedding server is down or busy
+                logger.warning("rank_members failed: %s", e)
+                return "Could not read the messages by meaning right now: say so, do not guess."
 
         if name == "remind":
             message = str(args.get("message") or "").strip()

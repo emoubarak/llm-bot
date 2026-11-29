@@ -123,6 +123,9 @@ class Settings:
     # Satirical changelog: a GitHub repository ("owner/name") whose tickets closed as done the bot announces in
     # its groups (empty = off), and the chats to post in (empty = the groups where it spoke in the last 30 days).
     changelog_repo: str = ""
+    # Embedding model for rank_members ("who is the most…" by meaning): on LOCAL_BASE_URL (or EMBED_BASE_URL), empty = off
+    embed_model: str = ""
+    embed_base_url: str = ""
     changelog_chats: list[str] = field(default_factory=list)
 
     # The fixed messages the bot posts itself, editable from the admin page ({names} are filled in).
@@ -189,6 +192,8 @@ class Settings:
             timezone=e.get("TIMEZONE") or cls.timezone,
             allowed_groups=_list(e.get("ALLOWED_GROUPS")),
             changelog_repo=(e.get("CHANGELOG_REPO") or "").strip(),
+            embed_model=(e.get("EMBED_MODEL") or "").strip(),
+            embed_base_url=(e.get("EMBED_BASE_URL") or "").strip(),
             changelog_chats=_list(e.get("CHANGELOG_CHATS")),
             allowed_numbers=_list(e.get("ALLOWED_NUMBERS")),
             owner_number=(e.get("OWNER_NUMBER") or "").strip(),

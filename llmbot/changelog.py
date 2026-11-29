@@ -33,7 +33,7 @@ WRITER = """{personality}
 You write a patch note for the group: one of your own bugs was just fixed. Satirical changelog, shitpost style,
 in French like the group (their slang), about yourself: what you used to do wrong, said as a ridiculous confession
 or a fake corporate release note, and what you do now, said the way the group would say it: no technical word
-(no "model", "code", "retry", "tool", "prompt", "check"). Start with a fake version tag ("Mop v{version}", "patch
+(no "model", "code", "retry", "replay", "tool", "prompt", "check", "test", no scores like 3/3). Start with a fake version tag ("Mop v{version}", "patch
 note", "hotfix"...), quote the ticket number (#{number}). 2 to 4 short lines, at most 50 words, plain text for
 Signal, no Markdown, no em dash. Only the message, nothing else."""
 
@@ -132,8 +132,12 @@ class ChangelogService(ReadyHandler):
         return done
 
     async def write(self, issue: dict) -> str:
+        # what the group sees, not the plumbing: the first patch notes copied "3/3 sur le replay", "reply envoyé en back"
+        fix = re.sub(r"`[^`]*`|\b[0-9a-f]{7,40}\b|\([^)]*\.py[^)]*\)", "", issue.get("closing_comment", ""))
+        fix = "\n".join(l for l in fix.splitlines()
+                        if not re.match(r"\s*(?:Replayed|Known limit|Fixed in|Tests?\b)", l, re.I))
         what = (f"Ticket #{issue['number']}: {issue['title']}\n\nWhat was wrong:\n{(issue.get('body') or '')[:1200]}"
-                f"\n\nHow it was fixed:\n{issue.get('closing_comment', '')[:1200]}")
+                f"\n\nWhat changed:\n{fix.strip()[:1200]}")
         system = WRITER.format(personality=(self.settings.personality or prompts.PERSONALITY).strip(),
                                version=f"{datetime.now().strftime('%y.%m')}.{issue['number']}",
                                number=issue["number"])
