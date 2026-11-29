@@ -153,6 +153,10 @@ _MEDIUM_ASK = re.compile(
     r"|\bcomment\b|\bhow\b|\bc.?est quoi\b|\bwhat is\b|\bc.?est qui\b|\bwho is\b|\bd[ée]bat|\bdebate"
     r"|\bargumente|\bd[ée]fends?\b|\bvs\b|\bou (?:bien|plut)|\bjeux? de mots?\b|\bpuns?\b|\bid[ée]es\b"
     r"|\bideas\b|\bsurnoms\b|\bnicknames\b|\bpunchlines?\b", re.I)
+# a request to redo or come back to what the bot said: its words are the subject ("en 4 lignes", "de quel dossier tu
+# parles", "check proprement")
+_REWORK = re.compile(r"\bref(?:ai|ais|ait)\b|\breformul|\bredis\b|\btu parles\b|\btu veux dire|\bc.?est quoi (?:ce|ton|ta)"
+                     r"|\bcheck|\bv[ée]rifie|\bcorrige|\bencore\b|\bpareil\b|\bsame\b|\bagain\b", re.I)
 _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)|\n")
 # tools whose answer is a summary or a read: the reply may be long; a web lookup: at least medium
 _LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats"}
@@ -595,7 +599,8 @@ class Agent:
                     f"talk to {asked.author_name}")
         # a reply to the bot goes on with its subject, a summary or a profile retells what was said: their words
         # are the request's
-        if len(req.thread) > 1 or _LONG_ASK.search(asked.text):
+        if len(req.thread) > 1 or _LONG_ASK.search(asked.text) or _REWORK.search(asked.text) \
+                or checks.limit_request(asked.text)[0] is not None:
             return None
         own = [m.text for m in self.store.recent(req.chat_id, 80, before_ts=asked.ts) if self._own(m) and m.text][-10:]
         every_name = {n for names in aliases.values() for n in names} | {self.settings.bot_name}
@@ -1088,7 +1093,8 @@ class Agent:
             if tidy != result.text:
                 logger.info("tic dropped: %r -> %r", result.text[:40], tidy[:40])
                 result.text = tidy
-        if sentence_limit and result.text.strip() and not result.memes:
+        # a count or a summary read with a tool keeps its entries ("chaque membre": 7 lines, not 2)
+        if sentence_limit and result.text.strip() and not result.memes and not (used & _LONG_TOOLS):
             cut = checks.cut_to_sentences(result.text, sentence_limit)
             if cut != result.text:
                 logger.info("cut to the chat's %d sentences", sentence_limit)

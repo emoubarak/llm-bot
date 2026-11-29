@@ -7,6 +7,8 @@ def test_language():
     assert checks.language("mdr je dis que le tweet parle de sécurité alimentaire") == "fr"
     assert checks.language("Attardé li weldek") is None
     assert checks.language("Mop") is None
+    assert checks.language("De rien, c'était mon duty") == "fr"
+    assert checks.language("traduis en anglais : je suis là") is None
 
 
 def test_wrong_addressee():
@@ -18,19 +20,18 @@ def test_wrong_addressee():
     assert checks.wrong_addressee("tu te retrouves dans le caca de Youssef avec le chef de loge", me, others, "x") is None
     assert checks.wrong_addressee("Tu voulais dire quoi, que Sam Gel a enfin trouvé", me, others, "x") is None
     assert checks.wrong_addressee("Younes, lui, il regarde", me, others, "x") is None
+    assert checks.wrong_addressee("Youssef, t'es le pire", me, others, "Mop roast tout le monde") is None
     # the request names them: talking to them is what was asked
     assert checks.wrong_addressee("Simo t'es grillé", me, others, "Mop dis à Simo qu'il est grillé") is None
 
 
-def test_recycled_needs_two_earlier_uses_and_skips_names():
-    own = ["mdr le caca de Youssef c'est le seul endroit", "le t-shirt finit dans le caca de Youssef",
-           "Wsh Sam Gel, première règle", "Wsh Sam Gel, le climat"]
+def test_recycled_skips_names_fillers_and_what_is_asked():
+    own = ["mdr le caca de Youssef c'est le seul endroit", "Wsh Sam Gel, première règle"]
     names = {"Youssef", "Sam Gel"}
     assert checks.recycled("le compas, c'est le caca de Youssef en version loge", own, "Mop le t-shirt franc-maçon",
                            names) == ["caca youssef"]
-    assert checks.recycled("Sam Gel a raison", own, "Mop qui a raison", names) == []          # a name, not a joke
+    assert checks.recycled("Wsh Sam Gel, le climat", own, "Mop le climat", names) == []      # a name and a filler
     assert checks.recycled("le caca de Youssef encore", own, "Mop parle du caca de Youssef", names) == []  # asked
-    assert checks.recycled("le caca de Youssef", own[:1], "Mop autre chose", names) == []      # once is a callback
 
 
 def test_length_rules():
@@ -39,8 +40,16 @@ def test_length_rules():
     assert checks.limit_request("Mop tes réponses doivent être courtes") == (3, True)
     assert checks.limit_request("Mop tu peux faire des longues réponses") == (0, True)
     assert checks.limit_request("Mop raconte une blague") == (None, False)
+    assert checks.limit_request("Mop 10 blagues, une ligne max chacune") == (None, False)
+    assert checks.limit_request("Mop c'est bien une phrase de Youssef ça ?") == (None, False)
+    assert checks.limit_request("Mop dis moi en une phrase pourquoi tu dis toujours ça") == (1, False)
+    assert checks.limit_request("Mop oublie la limite") == (0, True)
+    assert checks.limit_request("Mop réponse courte") == (None, False)
     assert checks.cut_to_sentences("Un. Deux ! Trois ? Quatre.", 2) == "Un. Deux !"
     assert checks.cut_to_sentences("- a\n- b\n- c", 2) == "- a\n- b"
+    assert checks.cut_to_sentences("Lis lemonde.fr/x. Le BTC vaut 97.500, soit +3.2 %. Fin.", 2) == \
+        "Lis lemonde.fr/x. Le BTC vaut 97.500, soit +3.2 %."
+    assert checks.cut_to_sentences("1. Youssef\n2. Sam\n3. OT", 2) == "1. Youssef\n2. Sam"
 
 
 # ── in the bot ───────────────────────────────────────────────────────────────

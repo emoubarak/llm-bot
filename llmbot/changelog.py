@@ -23,6 +23,7 @@ logger = logging.getLogger("llmbot.changelog")
 POLL_SECONDS = 600
 FIRST_LOOK_SECONDS = 90          # after a start: a deploy usually closes its tickets right after
 MARKER = "changelog_closed_after"
+ANNOUNCED = "changelog_announced"   # ticket numbers already told
 ACTIVE_DAYS = 30                 # default targets: the groups where the bot spoke this recently
 MAX_PER_LOOK = 5                 # never a flood: the rest waits for the next look
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -33,7 +34,7 @@ You write a patch note for the group: one of your own bugs was just fixed. Satir
 in French like the group (their slang), about yourself: what you used to do wrong, said as a ridiculous confession
 or a fake corporate release note, and what you do now, said the way the group would say it: no technical word
 (no "model", "code", "retry", "tool", "prompt", "check"). Start with a fake version tag ("Mop v{version}", "patch
-note", "hotfix"...), quote the ticket number (#{number}). 2 to 4 short lines, at most 60 words, plain text for
+note", "hotfix"...), quote the ticket number (#{number}). 2 to 4 short lines, at most 50 words, plain text for
 Signal, no Markdown, no em dash. Only the message, nothing else."""
 
 
@@ -103,8 +104,15 @@ class ChangelogService(ReadyHandler):
                                                           "User-Agent": "signal-llm-bot"}) as client:
             issues = await closed_since(client, self.settings.changelog_repo, float(marker))
         done = 0
+        announced = set((self.store.get_setting(ANNOUNCED) or "").split())
         for issue in issues:
+            if str(issue["number"]) in announced:   # reopened then closed again: told once
+                self.store.set_setting(MARKER, str(_ts(issue["closed_at"])))
+                continue
             text = await self.write(issue)
+            if not text:   # the model did not answer: the marker stays, the next look tries again
+                logger.warning("changelog #%s left for the next look", issue["number"])
+                break
             if text:
                 for chat in self.targets():
                     try:
@@ -117,6 +125,8 @@ class ChangelogService(ReadyHandler):
                                                      author_id=self.settings.phone_number,
                                                      author_name=self.settings.bot_name, kind=KIND_BOT, text=text))
                 logger.info("changelog #%s announced: %s", issue["number"], text[:80])
+                announced.add(str(issue["number"]))
+                self.store.set_setting(ANNOUNCED, " ".join(sorted(announced, key=int)[-200:]))
                 done += 1
             self.store.set_setting(MARKER, str(_ts(issue["closed_at"])))
         return done

@@ -8,7 +8,7 @@ from llmbot.changelog import ChangelogService, is_group
 from llmbot.config import Settings
 from llmbot.store import KIND_BOT, Store, StoredMessage
 
-GROUP = "uJWEoclepnFQ/5SY4k/ajPSv7sXir9zKRUWtX3T/2x0="
+GROUP = "aGVsbG9ncm91cGlkZm9ydGVzdHM/AAAAAAAAAAAAAA="
 
 
 class Bot:
@@ -33,7 +33,7 @@ class LLM:
 def service(tmp_path, text="Mop v26.11.19 hotfix #19 : je parlais à Youssef, maintenant je parle à toi"):
     store = Store(tmp_path / "db.sqlite3")
     store.add(StoredMessage(GROUP, int(time.time() * 1000) - 5000, "+bot", "Mop", KIND_BOT, "salut"))
-    store.add(StoredMessage("44d653a4-66ed-4b72-b175-1dc61e894c09", int(time.time() * 1000) - 4000, "+bot", "Mop", KIND_BOT, "privé"))
+    store.add(StoredMessage("00000000-1111-4222-8333-444444444444", int(time.time() * 1000) - 4000, "+bot", "Mop", KIND_BOT, "privé"))
     s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", bot_name="Mop",
                  changelog_repo="o/signal-bot")
     return ChangelogService(store, s, LLM(text))
@@ -73,4 +73,28 @@ def test_the_ticket_number_is_always_there(tmp_path, monkeypatch):
 
 
 def test_groups_only():
-    assert is_group(GROUP) and not is_group("44d653a4-66ed-4b72-b175-1dc61e894c09") and not is_group("+33600000000")
+    assert is_group(GROUP) and not is_group("00000000-1111-4222-8333-444444444444") and not is_group("+33600000000")
+
+
+def test_a_ticket_the_model_could_not_write_is_tried_again(tmp_path, monkeypatch):
+    svc, bot = service(tmp_path, text=""), Bot()
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+
+    async def fake(client, repo, after):
+        return [ISSUE] if after < changelog._ts(ISSUE["closed_at"]) else []
+    monkeypatch.setattr(changelog, "closed_since", fake)
+    assert asyncio.run(svc.look(bot)) == 0 and svc.store.get_setting(changelog.MARKER) == "1795980000"
+    svc.llm.text = "hotfix #19 : je parle enfin à la bonne personne"
+    assert asyncio.run(svc.look(bot)) == 1
+
+
+def test_a_ticket_closed_twice_is_told_once(tmp_path, monkeypatch):
+    svc, bot = service(tmp_path), Bot()
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+    again = {**ISSUE, "closed_at": "2026-11-29T22:00:00Z"}
+    batches = [[ISSUE], [again], []]
+
+    async def fake(client, repo, after):
+        return batches.pop(0)
+    monkeypatch.setattr(changelog, "closed_since", fake)
+    assert asyncio.run(svc.look(bot)) == 1 and asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 1
