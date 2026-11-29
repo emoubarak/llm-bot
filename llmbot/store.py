@@ -264,9 +264,11 @@ class Store:
         words = [re.compile(r"(?<!\w)" + re.escape(w)) for w in _fold(query).split() if w]
         if not words and not author_ids:
             return []
+        # "Sam Gel" also finds "samgel", written in one word
+        joined = re.compile(r"(?<!\w)" + re.escape("".join(_fold(query).split()))) if len(words) > 1 else None
         hits = [m for m in reversed(self.recent(chat_id, scan, before_ts=before_ts, after_ts=after_ts))
                 if (author_ids is None or m.author_id in author_ids)
-                and (t := _fold(m.text)) and all(w.search(t) for w in words)]
+                and (t := _fold(m.text)) and (all(w.search(t) for w in words) or (joined and joined.search(t)))]
         return list(reversed(hits[:limit]))
 
     # ── reminders ───────────────────────────────────────────────────────────

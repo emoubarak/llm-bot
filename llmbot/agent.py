@@ -37,10 +37,13 @@ _XML_CALL = re.compile(r"<function=([\w.-]+)>(.*?)(?:</function>|\Z)", re.S)
 _XML_PARAM = re.compile(r"<parameter=([\w.-]+)>\s*(.*?)\s*</parameter>", re.S)
 
 
-# Tics the prompt forbids and a small model keeps (2026-11-29, Inkling 2 Mini): 30 of its 42 replies since the
-# new character opened on "mdr" or "wallah" (Qwen3.8: 1 of 13), and 9 on the asker's name ("Mehdiurge, ok…").
-_INTERJECTION = re.compile(r"^\s*(mdr+|ptdr+|lol|xd|wallah|wesh|wsh|frr|fr[ée]ro|gros|ah+|oh+|bah|ben|bon)\b[\s,.!:;]*",
-                           re.I)
+# The character asks for this slang ("mdr", "wallah"), and a small model turns it into a tic (2026-11-29, Inkling 2
+# Mini): 30 of its 42 replies since the new character opened on "mdr" or "wallah" (Qwen3.8: 1 of 13). Only words
+# that are nothing but a tic: "bon", "gros", "ah" open real sentences ("Bon appétit", "Gros débat").
+# The asker's name at the start is left alone: "Mehdiurge, sans conteste : 637 messages" is an answer.
+_INTERJECTION = re.compile(r"^\s*(mdr+|ptdr+|lol|xd|wallah|wesh|wsh|frr|fr[ée]ro)\b[\s,.!:;]*", re.I)
+# "Mehdiurge: Mehdiurge: simo…": the same "Name:" written twice in a row
+_DOUBLE_LABEL = re.compile(r"^(\s*[^\W\d][^:\n]{0,40}:\s*)(?:\1)+", re.M)
 TIC_MEMORY = 5   # the bot's last replies in the chat whose opening word is not repeated
 
 
@@ -49,20 +52,16 @@ def opener(text: str) -> str:
     return re.sub(r"(.)\1+", r"\1", m.group(1).lower()).replace("é", "e") if m else ""
 
 
-def drop_tics(text: str, asker_names: tuple[str, ...], previous: list[str]) -> str:
-    """`text` without the opening interjection it shares with one of the bot's `previous` replies, nor the
-    asker's name as a salutation ("Mehdiurge, …"; "Mehdiurge: …" opening a list stays). Nothing is dropped
-    when it would leave the reply empty."""
-    out = text
-    for name in asker_names:
-        if name:
-            out = re.sub(rf"^\s*{re.escape(name)}\s*,\s*", "", out, count=1, flags=re.I)
+def drop_tics(text: str, previous: list[str]) -> str:
+    """`text` without the opening interjection it shares with one of the bot's `previous` replies, and without a
+    "Name:" label doubled. Nothing is dropped when it would leave no word."""
+    out = _DOUBLE_LABEL.sub(r"\1", text)
     tic = opener(out)
     if tic and tic in {opener(p) for p in previous}:
         while opener(out) == tic:   # "mdr mdr …"
             out = _INTERJECTION.sub("", out, count=1)
     out = out.strip()
-    if not out:
+    if not re.search(r"[^\W\d_]", out):
         return text
     return out[0].upper() + out[1:] if text.lstrip()[:1].isupper() else out
 
@@ -572,16 +571,6 @@ class Agent:
         return {a for a, known in aliases.items() if any(k.startswith(want + " ") or k.startswith(want) and
                                                          len(want) >= 3 for k in known)}
 
-    def _names_of(self, m: StoredMessage) -> tuple[str, ...]:
-        """Every name of a message's author: display names and their line of the who-is-who note."""
-        names = {m.author_name, *(self._member_names(m.chat_id).get(m.author_id) or [])}
-        folded = {stats._fold(n) for n in names}
-        for line in (self.settings.people or "").splitlines():
-            parts = [re.sub(r"\s*\(.*\)\s*$", "", p).strip() for p in line.split("=") if p.strip()]
-            if folded & {stats._fold(p) for p in parts}:
-                names |= set(parts)
-        return tuple(sorted(n for n in names if n))
-
     def _member_list(self, chat_id: str) -> str:
         return ", ".join(n[0] for n in self._member_names(chat_id).values()) or "none known"
 
@@ -859,7 +848,7 @@ class Agent:
                     return f"No member of this chat is called {member}. Members: {self._member_list(req.chat_id)}."
                 members = {a: n for a, n in members.items() if a in wanted}
             msgs = [m for m in self.store.recent(req.chat_id, STATS_SCAN, before_ts=req.thread[-1].ts, after_ts=after)
-                    if not self._own(m)]
+                    if not self._own(m) and m.author_id in members]
             skip = {stats._fold(n) for n in (self.settings.bot_name, *self.settings.bot_aliases) if n}
             period = f"since {fmt_time(msgs[0].ts, self.tz)}" if msgs else ""
             return f"Counted on {len(msgs)} messages {period}:\n" + stats.member_report(msgs, members, skip=skip)
@@ -1037,7 +1026,7 @@ class Agent:
         if result.text.strip() and asked is not None:
             previous = [m.text for m in self.store.recent(req.chat_id, 60, before_ts=asked.ts + 1)
                         if self._own(m) and m.text][-TIC_MEMORY:] if self.store else []
-            tidy = drop_tics(result.text, self._names_of(asked), previous)
+            tidy = drop_tics(result.text, previous)
             if tidy != result.text:
                 logger.info("tic dropped: %r -> %r", result.text[:40], tidy[:40])
                 result.text = tidy

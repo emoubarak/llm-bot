@@ -75,14 +75,25 @@ def test_words_and_laughs():
 
 
 def test_drop_tics():
-    prev = ["mdr le balcon de merde", "Oui oui je suis là"]
-    assert drop_tics("mdr ok version condensée", ("Mehdiurge",), prev) == "ok version condensée"
-    assert drop_tics("Mehdiurge, ok j'ai relu", ("Mehdiurge", "Mehdi"), prev) == "Ok j'ai relu"
-    assert drop_tics("Mehdiurge: patatedinne. OT: mdr", ("Mehdiurge",), prev) == "Mehdiurge: patatedinne. OT: mdr"
-    assert drop_tics("wallah c'est cher", ("X",), prev) == "wallah c'est cher"   # not the last opener
-    assert drop_tics("mdr", ("X",), prev) == "mdr"                               # never empties a reply
-    assert drop_tics("mdrrr t'es grave", ("X",), prev) == "t'es grave"
-    assert drop_tics("mdr mdr j'étais là", ("X",), prev) == "j'étais là"
+    prev = ["mdr le balcon de merde", "wallah oui"]
+    assert drop_tics("mdr ok version condensée", prev) == "ok version condensée"
+    assert drop_tics("Mehdiurge, sans conteste : 637 messages", prev) == "Mehdiurge, sans conteste : 637 messages"
+    assert drop_tics("Mehdiurge: Mehdiurge: simo (15)", prev) == "Mehdiurge: simo (15)"
+    assert drop_tics("wsh c'est cher", prev) == "wsh c'est cher"   # not one of the last openers
+    assert drop_tics("Bon appétit", prev + ["bon ok"]) == "Bon appétit"
+    assert drop_tics("mdr", prev) == "mdr" and drop_tics("Mdr ?", prev) == "Mdr ?"   # never leaves no word
+    assert drop_tics("mdrrr t'es grave", prev) == "t'es grave"
+    assert drop_tics("mdr mdr j'étais là", prev) == "j'étais là"
+
+
+def test_search_finds_a_name_written_in_one_word(tmp_path):
+    agent, req = setup(tmp_path)
+    agent.store.add(msg(1500, "samgel il est où"))
+    assert "samgel il est où" in run(agent, req, "search_messages", {"query": "Sam Gel"})
+
+
+def test_image_description_with_brackets_is_not_counted():
+    assert words_in("vu [image: A logo [BRAND/brand] on a shirt]", set()) == []
 
 
 def test_question_about_each_member_may_be_long():

@@ -10,7 +10,8 @@ from llmbot.store import StoredMessage, _fold
 
 # An image's text ends with the description a model wrote ("[image: A man…]"): not the member's words.
 # Placeholders the bot stores ("[file video/mp4]") are not words either.
-_DESCRIPTION = re.compile(r"\[(?:image\s*:|file\b|audio\b|sticker\b|voice\b).*?\]", re.S | re.I)
+# An image description goes to the end of the message and may hold "]" itself ("[BRAND/brand]").
+_DESCRIPTION = re.compile(r"\[image\s*:.*\]|\[(?:file|audio|sticker|voice)\b[^\]]*\]", re.S | re.I)
 # "l'islam" counts as "islam", "c'est" as "est" (a function word)
 _ELISION = re.compile(r"^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu)'")
 _URL = re.compile(r"https?://\S+|www\.\S+", re.I)
