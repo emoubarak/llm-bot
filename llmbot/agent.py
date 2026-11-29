@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from llmbot import prompts, reminders, runtime_config, stats, webtools
+from llmbot import checks, prompts, reminders, runtime_config, stats, webtools
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.context import fmt_time, format_message
@@ -85,6 +85,8 @@ RETRY_NOTE = ("(Not posted: your last output {why}. Write only the message to po
               "of the conversation: no reasoning, no notes about the request, no copy of a message.)")
 _WHY = {"echo": "copied a message of the conversation instead of answering it",
         "reasoning": "was your reasoning about how to answer, not the answer"}
+# Said to the model, never posted, when a check of checks.py fails: it gets one more try.
+FIX_NOTE = "(Not posted: {why}. Write the message again, fixed. Only the new message, nothing else.)"
 # Said to the model, never posted, when its answer is far above the word budget: it rewrites it shorter.
 SHORTEN_NOTE = ("(Not posted: {words} words, the limit is {budget}. Rewrite it in at most {budget} words, same "
                 "language and tone, keep the best of it. Only the new message, nothing else.)")
@@ -558,18 +560,50 @@ class Agent:
         note ("Tronji" for OT), accents and capitals ignored; failing an exact name, the ones whose name starts
         with it ("Sam" for "Sam Gel")."""
         want = stats._fold(" ".join(name.split()))
-        members = self._member_names(chat_id)
-        aliases: dict[str, set[str]] = {a: {stats._fold(n) for n in names} for a, names in members.items()}
-        for line in (self.settings.people or "").splitlines():
-            line_names = {stats._fold(re.sub(r"\s*\(.*\)\s*$", "", p).strip()) for p in line.split("=") if p.strip()}
-            for a, known in aliases.items():
-                if known & line_names:
-                    known |= line_names
+        aliases = {a: {stats._fold(n) for n in names} for a, names in self._member_aliases(chat_id).items()}
         exact = {a for a, known in aliases.items() if want in known}
         if exact or not want:
             return exact
         return {a for a, known in aliases.items() if any(k.startswith(want + " ") or k.startswith(want) and
                                                          len(want) >= 3 for k in known)}
+
+    def _member_aliases(self, chat_id: str) -> dict[str, set[str]]:
+        """Every name of each member: their display names and their line of the who-is-who note."""
+        out = {a: set(names) for a, names in self._member_names(chat_id).items()}
+        for line in (self.settings.people or "").splitlines():
+            parts = {re.sub(r"\s*\(.*\)\s*$", "", p).strip() for p in line.split("=") if p.strip()}
+            folded = {stats._fold(p) for p in parts}
+            for names in out.values():
+                if folded & {stats._fold(n) for n in names}:
+                    names |= parts
+        return out
+
+    def _reply_fault(self, text: str, req: AgentRequest, asked: StoredMessage) -> str | None:
+        """What a final reply gets wrong that code can tell (tickets #19, #20, #22), said to the model; None if
+        nothing."""
+        want, got = checks.language(asked.text), checks.language(text)
+        if want and got and want != got:
+            return (f"the message you answer is in {'English' if want == 'en' else 'French'} and you answered in "
+                    f"{'English' if got == 'en' else 'French'}: answer in the language of the message")
+        aliases = self._member_aliases(req.chat_id)
+        mine = aliases.get(asked.author_id, set()) | {asked.author_name}
+        others = {next(iter(sorted(n))): n for a, n in aliases.items() if a != asked.author_id and n}
+        asked_text = "\n".join(m.text for m in (*req.thread, *([req.quoted] if req.quoted else [])) if not self._own(m))
+        wrong = checks.wrong_addressee(text, mine, others, asked_text)
+        if wrong:
+            return (f"you spoke to {wrong} as \"tu\", but {asked.author_name} wrote this message, not {wrong}: "
+                    f"talk to {asked.author_name}")
+        # a reply to the bot goes on with its subject, a summary or a profile retells what was said: their words
+        # are the request's
+        if len(req.thread) > 1 or _LONG_ASK.search(asked.text):
+            return None
+        own = [m.text for m in self.store.recent(req.chat_id, 80, before_ts=asked.ts) if self._own(m) and m.text][-10:]
+        every_name = {n for names in aliases.values() for n in names} | {self.settings.bot_name}
+        reused = checks.recycled(text, own, asked_text, every_name)
+        if reused:
+            return ("you reused your own earlier jokes (" + ", ".join(f'"{p}"' for p in reused[:3]) + ") that have "
+                    "nothing to do with this request: answer only what is asked, with new words")
+        return None
 
     def _member_list(self, chat_id: str) -> str:
         return ", ".join(n[0] for n in self._member_names(chat_id).values()) or "none known"
@@ -923,6 +957,21 @@ class Agent:
         cls = length_class(asked.text if asked else "", with_image=bool(
             (asked and asked.images()) or (req.quoted and req.quoted.images())))
         messages = self._build_messages(req, images, budget=BUDGETS[cls])
+        # a length the chat asked for (#21): set by a message to the bot, kept for the chat, cut in code
+        sentence_limit = 0
+        if asked is not None and self.store:
+            asked_n, standing = checks.limit_request(asked.text)
+            if asked_n is not None and standing:
+                checks.save_limit(self.store, req.chat_id, asked_n)
+                logger.info("reply length for this chat: %s", f"{asked_n} sentences" if asked_n else "no limit")
+            sentence_limit = checks.load_limit(self.store, req.chat_id)
+            if sentence_limit and _LONG_ASK.search(asked.text):
+                sentence_limit = 0   # a summary or a ranking asked for in so many words gets its length
+            if asked_n:              # "en 4 lignes max": this reply, whatever the chat's rule
+                sentence_limit = asked_n
+            if sentence_limit and isinstance(messages[-1].get("content"), list):
+                messages[-1]["content"][0]["text"] += (f"\n\n(This chat asked for replies of at most "
+                                                       f"{sentence_limit} sentences: keep to it.)")
         await self._load_images(messages)
         result = AgentResult(text="", chat_model=chat_model)
         tools = tools_for(self.settings)
@@ -962,6 +1011,15 @@ class Agent:
                     retried = True
                     logger.warning("answer rejected (%s), asking again: %s", problem, reply.text[:120])
                     messages.append({"role": "user", "content": RETRY_NOTE.format(why=_WHY[problem])})
+                    continue
+                fault = (self._reply_fault(strip_tool_markup(reply.text), req, asked)
+                         if can_retry and asked is not None and self.store and reply.text.strip()
+                         and reply.text.strip() != SILENCE else None)
+                if fault:
+                    retried = True
+                    logger.warning("answer sent back (%s): %s", fault[:80], reply.text[:120])
+                    messages.append({"role": "assistant", "content": reply.text})
+                    messages.append({"role": "user", "content": FIX_NOTE.format(why=fault)})
                     continue
                 words = word_count(strip_tool_markup(reply.text))
                 if can_retry and words > budget * OVER:
@@ -1030,6 +1088,11 @@ class Agent:
             if tidy != result.text:
                 logger.info("tic dropped: %r -> %r", result.text[:40], tidy[:40])
                 result.text = tidy
+        if sentence_limit and result.text.strip() and not result.memes:
+            cut = checks.cut_to_sentences(result.text, sentence_limit)
+            if cut != result.text:
+                logger.info("cut to the chat's %d sentences", sentence_limit)
+                result.text = cut
         problem = answer_problem(result.text, self.settings.bot_name, recent, names)
         if problem:  # still wrong after the second try: silence rather than the transcript or the reasoning
             logger.warning("answer rejected again (%s), not posted: %s", problem, result.text[:120])

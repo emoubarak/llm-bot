@@ -233,6 +233,11 @@ class Store:
         ).fetchone()
         return row["author_name"] if row else None
 
+    def chats_with_bot_since(self, ts: int) -> list[str]:
+        """The chats where the bot posted since `ts`."""
+        return [r["chat_id"] for r in self._db.execute(
+            "SELECT DISTINCT chat_id FROM messages WHERE kind='bot' AND ts>?", (ts,))]
+
     def names_by_author(self, chat_id: str) -> dict[str, list[str]]:
         """Every display name each author of the chat had, the current one first."""
         out: dict[str, list[str]] = {}

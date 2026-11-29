@@ -120,6 +120,10 @@ class Settings:
     # Who is who: nicknames, first names, old display names of the people in the chats, one person per line.
     # Editable from the admin page; the remember_who tool adds the ones somebody states in a chat.
     people: str = ""
+    # Satirical changelog: a GitHub repository ("owner/name") whose tickets closed as done the bot announces in
+    # its groups (empty = off), and the chats to post in (empty = the groups where it spoke in the last 30 days).
+    changelog_repo: str = ""
+    changelog_chats: list[str] = field(default_factory=list)
 
     # The fixed messages the bot posts itself, editable from the admin page ({names} are filled in).
     msg_loading: str = MESSAGE_DEFAULTS["msg_loading"]
@@ -184,6 +188,8 @@ class Settings:
             data_dir=Path(e.get("DATA_DIR") or "data"),
             timezone=e.get("TIMEZONE") or cls.timezone,
             allowed_groups=_list(e.get("ALLOWED_GROUPS")),
+            changelog_repo=(e.get("CHANGELOG_REPO") or "").strip(),
+            changelog_chats=_list(e.get("CHANGELOG_CHATS")),
             allowed_numbers=_list(e.get("ALLOWED_NUMBERS")),
             owner_number=(e.get("OWNER_NUMBER") or "").strip(),
             rate_limit_per_hour=int(e.get("RATE_LIMIT_PER_HOUR") or cls.rate_limit_per_hour),

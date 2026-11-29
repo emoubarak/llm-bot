@@ -29,6 +29,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "Jarvis who pays, between Karim, Lina and me?" | Draws at random (coin, dice, one of several options) instead of pretending to |
 | "Jarvis read this" + a link | Reads the page and summarises it |
 | "Jarvis we are 7, the bill is 214.60, how much each?" | Computes it exactly instead of guessing |
+| "Jarvis limite-toi à deux phrases par message" | Keeps to it in that chat until told "tu peux faire des longues réponses"; "en 4 lignes" holds for that reply only |
 | `/clear` (the owner, in any chat) | Forgets what was said before, so an old conversation stops colouring its answers |
 
 Voice notes are transcribed when they arrive, so "summarize" covers them like any other message. If the name only comes up in passing ("Jarvis crashed yesterday"), the bot stays quiet.
@@ -105,6 +106,8 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `DISABLED_TOOLS` | empty | Tools switched off, comma separated (the admin page edits this) |
 | `WEB_TOOLS` | `true` | Offer the free tools: web search, reading a link, weather, time in another timezone, calculator |
 | `KLIPY_API_KEY` | empty | Free key from [partner.klipy.com](https://partner.klipy.com): turns on `send_gif`, reaction GIFs (empty = off) |
+| `CHANGELOG_REPO` | empty | A GitHub repository (`owner/name`, public): every ticket closed as done is announced in the groups as a satirical patch note in the bot's voice, within 10 minutes. Empty = off |
+| `CHANGELOG_CHATS` | the groups where the bot spoke in the last 30 days | Chats that get the patch notes, comma-separated |
 | `ATTACHMENT_RETENTION_DAYS` | `30` | Attachments older than this are deleted at startup |
 
 Indicative costs (OpenRouter, October 2026): a request with DeepSeek V4.1 Flash ≈ $0.0001 (the cheapest provider is picked), a one-minute voice note ≈ $0.001, an image or an edit with Muse Image $0.010. A local chat model costs nothing and its requests are reported at $0.

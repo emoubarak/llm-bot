@@ -1,0 +1,139 @@
+"""Satirical changelog: when a ticket of the bot's repository is closed as done, the bot announces the fix in its
+groups, as a shitpost patch note in its own voice (Mehdi, 2026-11-29: "à chaque fois qu'un ticket est fixé le bot
+doit envoyer un message drôle pour expliquer ce qui a été fixé, en mode changelog satirique shitpost").
+
+Reads the public GitHub API (no key: 60 calls an hour, one every POLL_SECONDS here). The first look only sets the
+marker, so an old backlog is never announced."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from datetime import datetime, timezone
+
+import httpx
+from signalbot import ReadyHandler, SendMessage
+
+from llmbot import prompts
+from llmbot.store import KIND_BOT, Store, StoredMessage
+
+logger = logging.getLogger("llmbot.changelog")
+
+POLL_SECONDS = 600
+FIRST_LOOK_SECONDS = 90          # after a start: a deploy usually closes its tickets right after
+MARKER = "changelog_closed_after"
+ACTIVE_DAYS = 30                 # default targets: the groups where the bot spoke this recently
+MAX_PER_LOOK = 5                 # never a flood: the rest waits for the next look
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+WRITER = """{personality}
+
+You write a patch note for the group: one of your own bugs was just fixed. Satirical changelog, shitpost style,
+in French like the group (their slang), about yourself: what you used to do wrong, said as a ridiculous confession
+or a fake corporate release note, and what you do now, said the way the group would say it: no technical word
+(no "model", "code", "retry", "tool", "prompt", "check"). Start with a fake version tag ("Mop v{version}", "patch
+note", "hotfix"...), quote the ticket number (#{number}). 2 to 4 short lines, at most 60 words, plain text for
+Signal, no Markdown, no em dash. Only the message, nothing else."""
+
+
+def is_group(chat_id: str) -> bool:
+    return not (_UUID.match(chat_id) or chat_id.startswith("+"))
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ts(iso: str) -> float:
+    return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+async def closed_since(client: httpx.AsyncClient, repo: str, after: float) -> list[dict]:
+    """Issues (not pull requests) of `repo` closed as done after `after`, oldest first, with their last comment
+    (the closing one, that says what changed)."""
+    r = await client.get(f"https://api.github.com/repos/{repo}/issues",
+                         params={"state": "closed", "since": _iso(after), "per_page": 50, "sort": "updated"})
+    r.raise_for_status()
+    found = [i for i in r.json() if "pull_request" not in i and i.get("closed_at")
+             and _ts(i["closed_at"]) > after and i.get("state_reason") in (None, "completed")]
+    found.sort(key=lambda i: i["closed_at"])
+    for issue in found[:MAX_PER_LOOK]:
+        issue["closing_comment"] = ""
+        if issue.get("comments"):
+            c = await client.get(issue["comments_url"], params={"per_page": 100})
+            if c.is_success and c.json():
+                issue["closing_comment"] = c.json()[-1].get("body") or ""
+    return found[:MAX_PER_LOOK]
+
+
+class ChangelogService(ReadyHandler):
+    def __init__(self, store: Store, settings, llm) -> None:
+        self.store = store
+        self.settings = settings
+        self.llm = llm
+
+    async def handle_ready(self, context) -> None:
+        if self.settings.changelog_repo:
+            asyncio.create_task(self._loop(context.bot))
+
+    async def _loop(self, bot) -> None:
+        await asyncio.sleep(FIRST_LOOK_SECONDS)
+        while True:
+            try:
+                await self.look(bot)
+            except Exception:
+                logger.exception("changelog look failed")
+            await asyncio.sleep(POLL_SECONDS)
+
+    def targets(self) -> list[str]:
+        if self.settings.changelog_chats:
+            return list(self.settings.changelog_chats)
+        since = int((time.time() - ACTIVE_DAYS * 86400) * 1000)
+        return [c for c in self.store.chats_with_bot_since(since) if is_group(c)]
+
+    async def look(self, bot, now: float | None = None) -> int:
+        """Announce the tickets closed since the last look. Returns how many were announced."""
+        now = now if now is not None else time.time()
+        marker = self.store.get_setting(MARKER)
+        if marker is None:   # first look ever: from now on, not the backlog
+            self.store.set_setting(MARKER, str(now))
+            return 0
+        async with httpx.AsyncClient(timeout=20, headers={"Accept": "application/vnd.github+json",
+                                                          "User-Agent": "signal-llm-bot"}) as client:
+            issues = await closed_since(client, self.settings.changelog_repo, float(marker))
+        done = 0
+        for issue in issues:
+            text = await self.write(issue)
+            if text:
+                for chat in self.targets():
+                    try:
+                        posted = await bot.messages.send(SendMessage(text=text), chat)
+                    except Exception as e:
+                        logger.warning("changelog #%s not posted in a chat (%s)", issue["number"], type(e).__name__)
+                        continue
+                    if getattr(posted, "timestamp", None):
+                        self.store.add(StoredMessage(chat_id=chat, ts=int(posted.timestamp),
+                                                     author_id=self.settings.phone_number,
+                                                     author_name=self.settings.bot_name, kind=KIND_BOT, text=text))
+                logger.info("changelog #%s announced: %s", issue["number"], text[:80])
+                done += 1
+            self.store.set_setting(MARKER, str(_ts(issue["closed_at"])))
+        return done
+
+    async def write(self, issue: dict) -> str:
+        what = (f"Ticket #{issue['number']}: {issue['title']}\n\nWhat was wrong:\n{(issue.get('body') or '')[:1200]}"
+                f"\n\nHow it was fixed:\n{issue.get('closing_comment', '')[:1200]}")
+        system = WRITER.format(personality=(self.settings.personality or prompts.PERSONALITY).strip(),
+                               version=f"{datetime.now().strftime('%y.%m')}.{issue['number']}",
+                               number=issue["number"])
+        try:
+            reply = await self.llm.chat(model=self.settings.chat_model, temperature=0.9, max_tokens=300,
+                                        messages=[{"role": "system", "content": system},
+                                                  {"role": "user", "content": what}])
+        except Exception as e:
+            logger.warning("changelog #%s not written (%s)", issue["number"], e)
+            return ""
+        text = (reply.text or "").strip().strip('"')
+        text = re.sub(r"[ \t]*—[ \t]*", ", ", text)
+        return text if f"#{issue['number']}" in text else (text and f"{text} (#{issue['number']})")
