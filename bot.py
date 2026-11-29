@@ -67,6 +67,7 @@ def main() -> None:
         settings.openrouter_api_key,
         base_url=settings.local_base_url or BASE_URL,
         local=settings.local_chat,
+        also_when_loaded=settings.local_also_models,
     )
     registry = Registry.load(ROOT / "prompts_custom.py")
     source = settings.chat_endpoint

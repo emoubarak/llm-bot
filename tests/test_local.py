@@ -138,3 +138,29 @@ async def test_image_tool_refuses_when_images_are_off():
     agent = Agent(settings(image_model=""), store=None, llm=None, registry=None, tz=None)
     result = await agent._run_tool("generate_image", {"prompt": "a cat"}, req=None, images={}, result=None)
     assert result == IMAGE_UNAVAILABLE
+
+
+async def _with_running(running: list[str]):
+    payloads = []
+    models = {"data": [{"id": "local-model", "meta": {"llamaswap": {"type": "selector",
+                                                                    "targets": ["inkling", "strata"]}}}]}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/running"):
+            return httpx.Response(200, json={"running": [{"model": m, "state": "ready"} for m in running]})
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json=models)
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, json=REPLY)
+
+    llm = OpenRouter("", base_url=LOCAL_URL, local=True, client=local_client(handler),
+                     also_when_loaded=["qwen3.8-27b-ablit"])
+    await llm.chat(model="local-model", messages=[{"role": "user", "content": "x"}])
+    return payloads[0]["model"]
+
+
+async def test_a_loaded_alternative_is_used_instead_of_a_swap():
+    """Another program held the GPU with the 27B: asking for Inkling swapped it at every message (2026-11-29)."""
+    assert await _with_running(["embeddinggemma-2", "qwen3.8-27b-ablit"]) == "qwen3.8-27b-ablit"
+    assert await _with_running(["inkling", "qwen3.8-27b-ablit"]) == "local-model"   # its own is loaded
+    assert await _with_running([]) == "local-model"                                 # nothing loaded: its own

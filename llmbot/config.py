@@ -125,6 +125,8 @@ class Settings:
     changelog_repo: str = ""
     # Embedding model for rank_members ("who is the most…" by meaning): on LOCAL_BASE_URL (or EMBED_BASE_URL), empty = off
     embed_model: str = ""
+    # Local models to use instead of CHAT_MODEL when one of them is already loaded and CHAT_MODEL is not (no swap)
+    local_also_models: list[str] = field(default_factory=list)
     embed_base_url: str = ""
     changelog_chats: list[str] = field(default_factory=list)
 
@@ -193,6 +195,7 @@ class Settings:
             allowed_groups=_list(e.get("ALLOWED_GROUPS")),
             changelog_repo=(e.get("CHANGELOG_REPO") or "").strip(),
             embed_model=(e.get("EMBED_MODEL") or "").strip(),
+            local_also_models=_list(e.get("LOCAL_ALSO_MODELS")),
             embed_base_url=(e.get("EMBED_BASE_URL") or "").strip(),
             changelog_chats=_list(e.get("CHANGELOG_CHATS")),
             allowed_numbers=_list(e.get("ALLOWED_NUMBERS")),

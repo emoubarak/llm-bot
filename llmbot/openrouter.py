@@ -84,8 +84,13 @@ class OpenRouter:
         local: bool = False,
         timeout: float = 180.0,
         client: httpx.AsyncClient | None = None,
+        also_when_loaded: list[str] | None = None,
     ) -> None:
         self._timeout = timeout
+        # Other local models the bot may use when one of them is already loaded and its own is not: another
+        # program holding the GPU with the 27B made llama-swap swap it out for Inkling at every message, and
+        # back, 1 to 2.5 min an answer (2026-11-29, a pi-delegue job). Using what is there costs no swap.
+        self.also_when_loaded = list(also_when_loaded or [])
         # clients replaced by reconfigure(): requests in flight may still use them, closed with the bot
         self._retired: list[httpx.AsyncClient] = []
         self._models: dict[str, ModelInfo] | None = None
@@ -220,6 +225,22 @@ class OpenRouter:
         targets = await self._selector_targets(root, model)
         return [n for n in running if n and (n == model or n in targets)]
 
+    async def loaded_choice(self, model: str) -> str:
+        """`model`, or one of `also_when_loaded` when that one is loaded and nothing that answers for `model` is."""
+        root = str(self._client.base_url).rstrip("/").removesuffix("/v1")
+        try:
+            r = await self._client.get(root + "/running", timeout=5)
+            running = [m.get("model", "") for m in r.json().get("running", []) if m.get("state") in ("ready", "starting")]
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return model
+        targets = await self._selector_targets(root, model)
+        if any(n == model or n in targets for n in running):
+            return model
+        other = next((n for n in self.also_when_loaded if n in running), None)
+        if other:
+            logger.info("%s not loaded, %s is: using it instead of a swap", model, other)
+        return other or model
+
     async def _selector_targets(self, root: str, model: str) -> list[str]:
         """llama-swap's targets for a selector name (its /v1/models meta), [] for a plain model or another server."""
         try:
@@ -262,6 +283,8 @@ class OpenRouter:
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
             payload["tools"] = tools
+        if self.local and self.also_when_loaded:
+            payload["model"] = await self.loaded_choice(model)
         deadline = LOCAL_CHAT_DEADLINE if self.local else CHAT_DEADLINE
         try:
             if self.local:

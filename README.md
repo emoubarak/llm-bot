@@ -107,6 +107,7 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `DISABLED_TOOLS` | empty | Tools switched off, comma separated (the admin page edits this) |
 | `WEB_TOOLS` | `true` | Offer the free tools: web search, reading a link, weather, time in another timezone, calculator |
 | `KLIPY_API_KEY` | empty | Free key from [partner.klipy.com](https://partner.klipy.com): turns on `send_gif`, reaction GIFs (empty = off) |
+| `LOCAL_ALSO_MODELS` | empty | Other models of the local llama-swap the bot may use when one of them is already loaded and `CHAT_MODEL` is not, instead of making llama-swap swap the GPU (e.g. `qwen3.8-27b-ablit` while another program uses it) |
 | `EMBED_MODEL`, `EMBED_BASE_URL` | empty | An embedding model (e.g. `embeddinggemma-2` on llama-swap; base URL defaults to `LOCAL_BASE_URL`): turns on `rank_members`, which answers "who is the most X" from what each member's messages mean, as a share of their messages, so the one who writes most does not win. Embeddings are kept in the database |
 | `CHANGELOG_REPO` | empty | A GitHub repository (`owner/name`, public): every ticket closed as done is announced in the groups as a satirical patch note in the bot's voice, within 10 minutes. Empty = off |
 | `CHANGELOG_CHATS` | the groups where the bot spoke in the last 30 days | Chats that get the patch notes, comma-separated |
