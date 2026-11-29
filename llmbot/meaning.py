@@ -23,6 +23,9 @@ BATCH = 64
 MAX_CHARS = 500
 TOP_SHARE = 0.05      # a message "matches" the trait when it is among the closest 5 % of the chat's messages
 QUOTES = 4
+# Unrelated traits whose closeness is taken off: removes what every vague message shares with any trait
+REFERENCE_TRAITS = ["fan de cuisine", "passionné de voitures", "amateur de jardinage", "fan de musique classique",
+                    "intéressé par la météo", "drôle et bavard"]
 _DESCRIPTION = re.compile(r"\[image\s*:.*\]|\[(?:file|audio|sticker|voice)\b[^\]]*\]", re.S | re.I)
 
 
@@ -86,8 +89,16 @@ async def rank(store: Store, embedder: Embedder, msgs: list[StoredMessage], name
     if not msgs:
         return "No message from the members to look at."
     vec = await vectors(store, embedder, msgs)
-    [q] = await embedder.embed([f"messages qui montrent que la personne est {trait}"], query=True)
-    scored = [(sum(a * b for a, b in zip(q, vec[(m.ts, m.author_id)])), m) for m in msgs if (m.ts, m.author_id) in vec]
+    q, *refs = await embedder.embed([f"messages qui montrent que la personne est {trait}"]
+                                    + [f"messages qui montrent que la personne est {r}" for r in REFERENCE_TRAITS],
+                                    query=True)
+
+    def score(v: list[float]) -> float:
+        # a vague message ("Ah là c'est pas nous 🤣") is close to every trait: what counts is how much closer it is
+        # to this one than to unrelated ones
+        dot = lambda a: sum(x * y for x, y in zip(a, v))
+        return dot(q) - sum(map(dot, refs)) / len(refs)
+    scored = [(score(vec[(m.ts, m.author_id)]), m) for m in msgs if (m.ts, m.author_id) in vec]
     if not scored:
         return "No message could be read."
     all_scores = sorted((s for s, _ in scored), reverse=True)

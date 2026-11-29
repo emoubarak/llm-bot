@@ -157,6 +157,8 @@ _MEDIUM_ASK = re.compile(
 # parles", "check proprement")
 _REWORK = re.compile(r"\bref(?:ai|ais|ait)\b|\breformul|\bredis\b|\btu parles\b|\btu veux dire|\bc.?est quoi (?:ce|ton|ta)"
                      r"|\bcheck|\bv[ée]rifie|\bcorrige|\bencore\b|\bpareil\b|\bsame\b|\bagain\b", re.I)
+_WHO_IS_MOST = re.compile(r"\bqui (?:est|serait|sera) (?:le|la) plus\b|\bc.?est qui (?:le|la) plus\b|\bwho(?:'s| is| would be) the most\b",
+                          re.I)
 _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)|\n")
 # tools whose answer is a summary or a read: the reply may be long; a web lookup: at least medium
 _LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats"}
@@ -918,8 +920,10 @@ class Agent:
             if not self.settings.embed_model:
                 return "This tool is not set up (no embedding model)."
             members = {a: n[0] for a, n in self._member_names(req.chat_id).items()}
+            # "Mop qui est le plus gay" holds the trait word and says nothing about its author
             msgs = [m for m in self.store.recent(req.chat_id, STATS_SCAN, before_ts=req.thread[-1].ts,
-                                                 after_ts=req.context_start) if not self._own(m)]
+                                                 after_ts=req.context_start)
+                    if not self._own(m) and not _WHO_IS_MOST.search(m.text or "")]
             embedder = meaning.Embedder(self.settings.embed_base_url or self.settings.local_base_url
                                         or "https://openrouter.ai/api/v1", self.settings.embed_model,
                                         "" if (self.settings.embed_base_url or self.settings.local_base_url)
