@@ -92,7 +92,7 @@ def service(tmp_path, llm, feeds="Team: acme/app\nAgency: acme/agency (satire)")
                  deploy_feeds=feeds, github_token="t")
     svc = DeployService(Store(tmp_path / "db.sqlite3"), s, llm)
     gh = GH()
-    svc._client = lambda: gh
+    svc._client = lambda repo="": gh
 
     async def groups():
         return {gid(PIK): PIK, PIK: PIK, "team": PIK, gid(AGENCY): AGENCY, AGENCY: AGENCY, "agency": AGENCY}
@@ -218,3 +218,11 @@ def test_the_bots_own_patch_notes_stay_out_of_work_groups(tmp_path):
     s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/signal-bot",
                  deploy_feeds=f"{gid(PIK)}: acme/app")
     assert ChangelogService(store, s, LLM()).targets() == [fun]
+
+
+def test_one_token_per_owner():
+    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", github_token="acme=t1, Other=t2")
+    svc = DeployService(None, s, LLM())
+    assert svc.token_for("acme/app") == "t1" and svc.token_for("other/site") == "t2" and svc.token_for("x/y") == ""
+    assert DeployService(None, Settings(signal_service="s", phone_number="+b", openrouter_api_key="k",
+                                        github_token="ghp_single"), LLM()).token_for("x/y") == "ghp_single"

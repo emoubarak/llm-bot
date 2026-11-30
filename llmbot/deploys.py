@@ -160,11 +160,20 @@ class DeployService(ReadyHandler):
 
     # ── GitHub ──────────────────────────────────────────────────────────────
 
-    def _client(self) -> httpx.AsyncClient:
+    def token_for(self, repo: str) -> str:
+        """GITHUB_TOKEN is one token, or "owner=token,owner=token" (a fine-grained token covers a single owner)."""
+        raw = self.settings.github_token or ""
+        if "=" not in raw:
+            return raw
+        tokens = dict(p.split("=", 1) for p in re.split(r"[,\s]+", raw) if "=" in p)
+        owner = repo.split("/", 1)[0]
+        return next((t for o, t in tokens.items() if o.lower() == owner.lower()), tokens.get("*", ""))
+
+    def _client(self, repo: str = "") -> httpx.AsyncClient:
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "signal-llm-bot",
                    "X-GitHub-Api-Version": "2022-11-28"}
-        if self.settings.github_token:
-            headers["Authorization"] = f"Bearer {self.settings.github_token}"
+        if token := self.token_for(repo):
+            headers["Authorization"] = f"Bearer {token}"
         return httpx.AsyncClient(base_url="https://api.github.com", timeout=20, headers=headers)
 
     async def deploy_workflows(self, gh, repo: str, now: float) -> list[int]:
@@ -225,8 +234,8 @@ class DeployService(ReadyHandler):
             for repo in f.repos:
                 subscribers.setdefault(repo, []).append((chat, f.tone))
         done = 0
-        async with self._client() as gh:
-            for repo, chats in subscribers.items():
+        for repo, chats in subscribers.items():
+            async with self._client(repo) as gh:
                 try:
                     latest = await self.latest_deploys(gh, repo, now)
                 except httpx.HTTPError as e:
