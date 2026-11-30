@@ -16,7 +16,7 @@ import httpx
 from signalbot import ReadyHandler, SendMessage
 
 from llmbot import prompts
-from llmbot.deploys import internal_id, parse_feeds
+from llmbot.deploys import internal_id, parse_feeds, resolve, signal_groups
 from llmbot.store import KIND_BOT, Store, StoredMessage
 
 logger = logging.getLogger("llmbot.changelog")
@@ -88,14 +88,24 @@ class ChangelogService(ReadyHandler):
                 logger.exception("changelog look failed")
             await asyncio.sleep(POLL_SECONDS)
 
-    def targets(self) -> list[str]:
+    def targets(self, groups: dict[str, str] | None = None) -> list[str]:
         if self.settings.changelog_chats:
             return list(self.settings.changelog_chats)
         since = int((time.time() - ACTIVE_DAYS * 86400) * 1000)
         # a group that follows deploys is a work group: the bot's own shitpost patch notes stay out of it
-        work = {internal_id(f.chat) for f in parse_feeds(getattr(self.settings, "deploy_feeds", ""))}
-        work |= {f.chat.lower() for f in parse_feeds(getattr(self.settings, "deploy_feeds", ""))}
+        work = set()
+        for f in parse_feeds(getattr(self.settings, "deploy_feeds", "")):
+            work |= {internal_id(f.chat), f.chat, resolve(groups or {}, f.chat)}
         return [c for c in self.store.chats_with_bot_since(since) if is_group(c) and c not in work]
+
+    async def work_groups(self) -> dict[str, str]:
+        """Group names → ids, so a work group written by its name is recognised too."""
+        if not parse_feeds(getattr(self.settings, "deploy_feeds", "")):
+            return {}
+        try:
+            return await signal_groups(self.settings)
+        except Exception as e:   # signal-cli down: the names cannot be checked, so no patch note this time
+            raise RuntimeError(f"group names not resolved ({e})") from e
 
     async def look(self, bot, now: float | None = None) -> int:
         """Announce the tickets closed since the last look. Returns how many were announced."""
@@ -107,6 +117,7 @@ class ChangelogService(ReadyHandler):
         async with httpx.AsyncClient(timeout=20, headers={"Accept": "application/vnd.github+json",
                                                           "User-Agent": "signal-llm-bot"}) as client:
             issues = await closed_since(client, self.settings.changelog_repo, float(marker))
+        groups = await self.work_groups()
         done = 0
         announced = set((self.store.get_setting(ANNOUNCED) or "").split())
         for issue in issues:
@@ -118,7 +129,7 @@ class ChangelogService(ReadyHandler):
                 logger.warning("changelog #%s left for the next look", issue["number"])
                 break
             if text:
-                for chat in self.targets():
+                for chat in self.targets(groups):
                     try:
                         posted = await bot.messages.send(SendMessage(text=text), chat)
                     except Exception as e:

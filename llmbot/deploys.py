@@ -41,7 +41,7 @@ ENV_OF_BRANCH = {"main": "prod", "master": "prod", "production": "prod", "prod":
                  "develop": "test", "dev": "test", "staging": "test", "test": "test"}
 HEADER = {"prod": "🚀", "test": "🧪"}
 # Changes nobody using the product sees: a deploy made only of these is not told
-INVISIBLE = re.compile(r"(^|/)(docs?|tests?|__tests__|e2e|\.github|\.claude|\.vscode)/|\.(md|txt)$|\.(test|spec)\.\w+$"
+INVISIBLE = re.compile(r"(^|/)(docs?|tests?|__tests__|e2e|\.github|\.claude|\.vscode|\.agents|graphify-out)/|\.(md|txt)$|\.(test|spec)\.\w+$"
                        r"|(^|/)(\.gitignore|\.editorconfig|LICENSE|CLAUDE\.md|AGENTS\.md)$", re.I)
 _NOISE = re.compile(r"^(Merge (remote-tracking )?branch\b|Merge (pull request|branch) .* into |Co-Authored-By:|"
                     r"Signed-off-by:|🤖 Generated)", re.I)
@@ -49,7 +49,8 @@ _NOISE = re.compile(r"^(Merge (remote-tracking )?branch\b|Merge (pull request|br
 PLAIN = """You tell a small Signal group what was just put online on {project} ({where}). The people in the group run
 the project and use it every day; tell them what changes for them, in French, plain and short.
 - One line per change that a user or a client would notice, starting with "• ". At most 6 lines, about 80 words.
-- Group the small fixes into one line. Leave out what nobody sees (tests, refactoring, CI, docs, dependencies).
+- Group the small fixes into one line. Leave out what nobody sees (tests, refactoring, CI, docs, dependencies,
+  and the developers' own tooling: AI assistant skills and instructions, scripts, config comments).
 - Everyday words: no "commit", "merge", "refactor", "migration", "edge function", "endpoint", "CI", no file names,
   no ticket numbers, no model or library names unless a person picks them on screen.
 - Plain text for Signal: no Markdown, no em dash, no title (the header is added for you).
@@ -110,6 +111,25 @@ def internal_id(group_id: str) -> str:
         return group_id
 
 
+async def signal_groups(settings) -> dict[str, str]:
+    """Signal group name (lowercase) and both ids → the internal id, from signal-cli."""
+    number = urllib.parse.quote(settings.phone_number)
+    async with httpx.AsyncClient(timeout=10) as c:
+        r = await c.get(f"http://{settings.signal_service}/v1/groups/{number}")
+        r.raise_for_status()
+    out = {}
+    for g in r.json():
+        iid = g.get("internal_id") or internal_id(g["id"])
+        out[g["id"]] = out[iid] = iid
+        if g.get("name"):
+            out[g["name"].strip().lower()] = iid
+    return out
+
+
+def resolve(groups: dict[str, str], chat: str) -> str | None:
+    return groups.get(chat) or groups.get(chat.lower()) or (internal_id(chat) if chat.startswith("group.") else None)
+
+
 def change_lines(commits: list[dict]) -> list[str]:
     """What each commit says, without the merge plumbing: a pull request's merge keeps its title."""
     out = []
@@ -131,7 +151,7 @@ def change_lines(commits: list[dict]) -> list[str]:
         text = head + (("\n  " + " ".join(body))[:400] if body else "")
         if text not in out:
             out.append(text)
-    return out[:MAX_COMMITS]
+    return out[-MAX_COMMITS:]
 
 
 def only_invisible(files: list[dict]) -> bool:
@@ -197,28 +217,33 @@ class DeployService(ReadyHandler):
             r.raise_for_status()
             for run in r.json().get("workflow_runs", []):
                 b = run.get("head_branch") or ""
+                if run.get("event") not in ("push", "workflow_dispatch"):   # a pull request run only plans
+                    continue
                 if b in ENV_OF_BRANCH and (b not in latest or run["created_at"] > latest[b]["created_at"]):
                     latest[b] = run
         return latest
 
+    async def visible_commits(self, gh, repo: str, commits: list[dict]) -> list[dict]:
+        """The commits that touch something a person could see: one made only of docs, tests or the developers'
+        tooling is left out, so the model is not tempted to tell it as news. Merges are kept (they carry titles)."""
+        out = []
+        for c in commits[-MAX_COMMITS:]:
+            if len(c.get("parents") or []) > 1:
+                out.append(c)
+                continue
+            r = await gh.get(f"/repos/{repo}/commits/{c['sha']}")
+            files = r.json().get("files") if r.status_code == 200 else None
+            if not files or not only_invisible(files):
+                out.append(c)
+        return out if any(len(c.get("parents") or []) < 2 for c in out) else []
+
     # ── the look ────────────────────────────────────────────────────────────
 
     async def groups(self) -> dict[str, str]:
-        """Signal group name (lowercase) and both ids → the internal id, from signal-cli."""
-        number = urllib.parse.quote(self.settings.phone_number)
-        async with httpx.AsyncClient(timeout=10) as c:
-            r = await c.get(f"http://{self.settings.signal_service}/v1/groups/{number}")
-            r.raise_for_status()
-        out = {}
-        for g in r.json():
-            iid = g.get("internal_id") or internal_id(g["id"])
-            out[g["id"]] = out[iid] = iid
-            if g.get("name"):
-                out[g["name"].strip().lower()] = iid
-        return out
+        return await signal_groups(self.settings)
 
     def _resolve(self, groups: dict[str, str], chat: str) -> str | None:
-        return groups.get(chat) or groups.get(chat.lower()) or (internal_id(chat) if chat.startswith("group.") else None)
+        return resolve(groups, chat)
 
     async def look(self, bot, now: float | None = None) -> int:
         """Tell every deploy since the last look. Returns how many notes were posted (one per repo and branch)."""
@@ -262,12 +287,14 @@ class DeployService(ReadyHandler):
         cmp = r.json()
         name = repo.split("/", 1)[1]
         if cmp.get("status") == "behind":
-            notes = {tone: f"↩️ {name} {env} : retour à une version précédente." for _, tone in chats}
-        elif cmp.get("status") == "identical" or only_invisible(cmp.get("files") or []):
+            # an older run seen as the newest: a re-run of an old deploy, or the newest one being re-run right
+            # now (it leaves the successful list meanwhile). Telling a rollback would be wrong in both cases.
+            return 0
+        if cmp.get("status") == "identical" or only_invisible(cmp.get("files") or []):
             self.store.set_setting(key, sha)
             return 0
         else:
-            commits = cmp.get("commits") or []
+            commits = await self.visible_commits(gh, repo, cmp.get("commits") or [])
             seen = set((self.store.get_setting(f"deploy_seen:{repo}") or "").split())
             own = [c for c in commits if len(c.get("parents") or []) < 2]   # merges into main were never on test
             promoted = env == "prod" and bool(own) and all(c["sha"] in seen for c in own)
@@ -319,7 +346,7 @@ class DeployService(ReadyHandler):
         text = (reply.text or "").strip().strip('"')
         if not text:
             return None
-        if text.rstrip(". ").upper() == NOTHING or (len(text) < 20 and NOTHING in text.upper()):
+        if re.fullmatch(rf"\W*{NOTHING}\W*", text, re.I):   # only the word: "• rien de spécial" is a note
             return ""
         text = re.sub(r"[ \t]*—[ \t]*", ", ", text)
         text = re.sub(r"^\s*[-*]\s+", "• ", text, flags=re.M)

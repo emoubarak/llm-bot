@@ -52,6 +52,8 @@ class GH:
     def __init__(self):
         self.runs = {}      # branch -> sha
         self.compares = {}  # "a...b" -> json
+        self.files = {}     # commit sha -> its files (default: one source file)
+        self.extra_runs = []
 
     async def __aenter__(self):
         return self
@@ -66,8 +68,12 @@ class GH:
             return Resp({"workflows": [{"id": 1, "state": "active", "path": ".github/workflows/deploy.yml"},
                                        {"id": 2, "state": "active", "path": ".github/workflows/ci.yml"}]})
         if "/workflows/1/runs" in path:
-            return Resp({"workflow_runs": [{"head_branch": b, "head_sha": s, "created_at": f"2026-11-30T0{i}:00:00Z"}
-                                           for i, (b, s) in enumerate(self.runs.items())]})
+            return Resp({"workflow_runs": self.extra_runs + [
+                {"head_branch": b, "head_sha": s, "event": "push", "created_at": f"2026-11-30T0{i}:00:00Z"}
+                for i, (b, s) in enumerate(self.runs.items())]})
+        if "/commits/" in path:
+            sha = path.rsplit("/", 1)[1]
+            return Resp({"files": [{"filename": f} for f in self.files.get(sha, ["src/app.ts"])]})
         if "/compare/" in path:
             key = path.rsplit("/", 1)[1]
             return Resp(self.compares[key]) if key in self.compares else Resp({}, 404)
@@ -192,21 +198,49 @@ def test_a_note_the_model_could_not_write_is_tried_again(tmp_path):
     assert asyncio.run(svc.look(bot)) == 1 and "plus vite" in bot.sent[0][1]
 
 
-def test_satire_is_per_group_and_a_rollback_is_said(tmp_path):
+def test_satire_is_per_group_and_an_older_run_tells_nothing(tmp_path):
     svc, gh = service(tmp_path, LLM("• j'ai appris à compter"),
                       feeds="Team: acme/app\nAgency: acme/app (satire)")
     gh.runs = {"main": "m1"}
     bot = Bot()
     asyncio.run(svc.look(bot))
-    gh.runs = {"main": "m0"}
+    gh.runs = {"main": "m0"}            # an old deploy re-run, or the newest one being re-run: not a rollback
     gh.compares["m1...m0"] = {"status": "behind", "files": [], "commits": []}
     asyncio.run(svc.look(bot))
-    assert sorted(c for c, _ in bot.sent) == sorted([PIK, AGENCY]) and "retour à une version précédente" in bot.sent[0][1]
+    assert not bot.sent and svc.store.get_setting("deploy:acme/app:main") == "m1"
     gh.runs = {"main": "m2"}
-    gh.compares["m0...m2"] = {"status": "ahead", "files": [{"filename": "a.ts"}], "commits": [commit("c", "feat: count")]}
+    gh.compares["m1...m2"] = {"status": "ahead", "files": [{"filename": "a.ts"}], "commits": [commit("c", "feat: count")]}
     asyncio.run(svc.look(bot))
+    assert sorted(c for c, _ in bot.sent) == sorted([PIK, AGENCY])
     systems = [c["messages"][0]["content"] for c in svc.llm.calls]
     assert len(systems) == 2 and any("shitpost" in s for s in systems) and any("plain and short" in s for s in systems)
+
+
+def test_a_pull_request_run_only_plans_and_is_not_a_deploy(tmp_path):
+    svc, gh = service(tmp_path, LLM())
+    gh.runs = {"develop": "d1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.extra_runs = [{"head_branch": "develop", "head_sha": "d2", "event": "pull_request", "created_at": "2026-11-30T09:00:00Z"}]
+    assert asyncio.run(svc.look(bot)) == 0 and svc.store.get_setting("deploy:acme/app:develop") == "d1"
+
+
+def test_commits_of_tooling_alone_are_not_given_to_the_model(tmp_path):
+    svc, gh = service(tmp_path, LLM("• Le tableau de bord charge plus vite"))
+    gh.runs = {"main": "m1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.runs = {"main": "m2"}
+    gh.files = {"s": [".claude/skills/x/SKILL.md", "docs/a.md"]}
+    gh.compares["m1...m2"] = {"status": "ahead", "files": [{"filename": "src/x.ts"}, {"filename": ".claude/skills/x/SKILL.md"}],
+                              "commits": [commit("s", "skills: rename x to y"), commit("p", "perf: dashboard")]}
+    asyncio.run(svc.look(bot))
+    given = svc.llm.calls[0]["messages"][1]["content"]
+    assert "perf: dashboard" in given and "skills" not in given
+    gh.runs = {"main": "m3"}
+    gh.files = {"t": [".claude/skills/z.md"]}
+    gh.compares["m2...m3"] = {"status": "ahead", "files": [{"filename": "src/x.ts"}], "commits": [commit("t", "skills: z")]}
+    assert asyncio.run(svc.look(bot)) == 0 and len(svc.llm.calls) == 1        # nothing left: no model call
 
 
 def test_the_bots_own_patch_notes_stay_out_of_work_groups(tmp_path):
@@ -226,3 +260,14 @@ def test_one_token_per_owner():
     assert svc.token_for("acme/app") == "t1" and svc.token_for("other/site") == "t2" and svc.token_for("x/y") == ""
     assert DeployService(None, Settings(signal_service="s", phone_number="+b", openrouter_api_key="k",
                                         github_token="ghp_single"), LLM()).token_for("x/y") == "ghp_single"
+
+
+def test_a_work_group_written_by_its_name_gets_no_patch_notes(tmp_path):
+    store = Store(tmp_path / "db.sqlite3")
+    fun = "funinternalid00000000000000000000000000000="
+    now = int(time.time() * 1000)
+    for chat in (fun, PIK):
+        store.add(StoredMessage(chat, now - 1000, "+bot", "Mop", KIND_BOT, "salut"))
+    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/signal-bot",
+                 deploy_feeds="Team: acme/app")
+    assert ChangelogService(store, s, LLM()).targets({"team": PIK, PIK: PIK}) == [fun]
