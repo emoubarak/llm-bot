@@ -164,6 +164,19 @@ _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)|\n")
 _LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats"}
 
 
+def drop_images(messages: list[dict]) -> bool:
+    """Replace every image part of `messages` by a note, in place. True when there was one."""
+    found = False
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            for i, part in enumerate(content):
+                if part.get("type") == "image_url":
+                    content[i] = {"type": "text", "text": "[image the model could not read]"}
+                    found = True
+    return found
+
+
 def length_class(text: str, *, with_image: bool = False) -> str:
     """How long the reply to `text` may be: short by default, long for a summary, an explanation, a list;
     medium for a roast, a joke, a character's voice, an opinion, a question why or how. A link read with
@@ -780,6 +793,18 @@ class Agent:
                 replacement = {"type": "image_url", "image_url": {"url": data_url(*loaded)}}
             content[content.index(part)] = replacement
 
+    async def _chat(self, *, messages: list[dict], **kw):
+        """`llm.chat`, once more without the images when the server refuses one (HTTP 400 "the image could not
+        be read", Strata 2026-11-30): the reply goes out without them instead of failing, and the images are
+        dropped from `messages` so the next rounds do not hit the same refusal."""
+        try:
+            return await self.llm.chat(messages=messages, **kw)
+        except OpenRouterError as e:
+            if str(e.status) != "400" or "image" not in str(e).lower() or not drop_images(messages):
+                raise
+            logger.warning("the model refused an image, answering without: %s", e)
+            return await self.llm.chat(messages=messages, **kw)
+
     # ── tools ───────────────────────────────────────────────────────────────
 
     async def _run_tool(self, name: str, args: dict, req: AgentRequest, images: dict[str, dict],
@@ -1034,7 +1059,7 @@ class Agent:
             now_cls = class_after_tools(cls, used)
             # no retry on the last round: the loop would end on it and its answer go out unchecked
             can_retry = not retried and round_no < MAX_ROUNDS - 1
-            reply = await self.llm.chat(model=chat_model, messages=messages, temperature=0.7,
+            reply = await self._chat(model=chat_model, messages=messages, temperature=0.7,
                                         max_tokens=min(self.settings.max_output_tokens, TOKEN_CAPS[now_cls]),
                                         tools=offered)
             result.chat_cost += reply.cost
@@ -1114,7 +1139,7 @@ class Agent:
             messages.append({"role": "user", "content": "No tool calls are left. Answer now, in plain text, "
                              "with what you already have."})
             now_cls = class_after_tools(cls, used)
-            reply = await self.llm.chat(model=chat_model, messages=messages, temperature=0.7,
+            reply = await self._chat(model=chat_model, messages=messages, temperature=0.7,
                                         max_tokens=min(self.settings.max_output_tokens, TOKEN_CAPS[now_cls]))
             result.chat_cost += reply.cost
             result.text = self._fit(reply, BUDGETS[now_cls], draft)

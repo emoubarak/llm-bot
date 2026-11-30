@@ -486,6 +486,9 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
                 logger.warning("image description cut by the token limit, dropped")
                 return None
             return (result.text or "").strip() or None
+        except OpenRouterError as e:
+            logger.warning("image description failed: %s", e)   # the model's refusal, no traceback to read
+            return None
         except Exception:
             logger.exception("image description failed")
             return None

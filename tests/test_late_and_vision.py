@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from llmbot.handler import MAX_DESCRIBED
+from llmbot.openrouter import OpenRouterError
 from llmbot.store import KIND_IMAGE
 from tests.conftest import CHAT_ID, LEA, PAUL, Harness, group_message, image_attachment, now_ms
 
@@ -146,3 +147,33 @@ async def test_public_only_tries_the_next_address_when_one_is_dead(mocker):
 
     assert await _PublicOnly(Inner()).connect_tcp("example.com", 443) == "stream"
     assert tried == ["2606:2800:21f:cb07:6820:80da:af6b:8b2c", "93.184.215.14"]
+
+
+class RefusesImages:
+    """FakeLLM behind a server that cannot read pictures (Strata, 2026-11-30): HTTP 400 while an image is sent."""
+
+    def __init__(self, base) -> None:
+        self._base, self.refused = base, 0
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+    async def chat(self, *, messages, **kw):
+        if any(isinstance(m.get("content"), list) and any(p.get("type") == "image_url" for p in m["content"])
+               for m in messages):
+            self.refused += 1
+            raise OpenRouterError("HTTP 400: the image could not be read: cannot read the image x.img", 400)
+        return await self._base.chat(messages=messages, **kw)
+
+
+async def test_an_image_the_model_refuses_still_gets_an_answer(mocker, tmp_path):
+    h = Harness(mocker, tmp_path, describe_images=True)
+    llm = RefusesImages(h.llm)
+    h.handler.llm = llm
+    h.handler.agent.llm = llm
+    await h.run(group_message(PAUL, "jarvis what is this?", attachments=[image_attachment()]))
+    assert h.sent_texts() == ["model reply"]          # not "The model did not answer (HTTP 400 …)"
+    assert llm.refused == 2                           # the description, then the answer's first try
+    sent = h.llm.chat_calls[-1]["messages"]
+    assert any(p.get("text") == "[image the model could not read]"
+               for m in sent if isinstance(m.get("content"), list) for p in m["content"])
