@@ -393,6 +393,8 @@ const DEF = {
   attachment_retention_days: ["Keep attachments (days)", "Images and voice notes older than this are deleted at startup."],
   personality: ["Personality", "The bot's character, given to the model with every request. Tone, how far it goes, what it never does. Written in English works best, the bot still answers in the group's language."],
   people: ["Who is who", "The other names of the people in the group, one person per line, e.g. \"OT = Tronji = Othman\". The bot adds a line itself when someone says who somebody is. Signal display names a person had before are known without writing them here."],
+  deploy_feeds: ["Deploy updates", "One group per line: the Signal group name, a colon, the GitHub repositories it follows. After every deploy (main = prod, develop = test) the bot tells that group what changed, in plain words. Add \u201c(satire)\u201d at the end for a patch note in the bot's own voice.", "Team: acme/app, acme/site"],
+  github_token: ["GitHub token", "Reads the repositories above when they are private. Read access to Actions and Contents is enough (github.com \u2192 Settings \u2192 Developer settings \u2192 Fine-grained tokens)."],
   msg_loading: ["Model loading", "Posted once when a local model has not started answering after 20 seconds."],
   msg_rate_limit: ["Rate limit reached", "Posted once when someone is over the hourly limit. {limit} = the limit."],
   msg_cleared: ["Memory wiped", "The reply to /clear. {hidden} = how many messages were hidden."],
@@ -510,8 +512,8 @@ function textField(key, opts = {}) {
   if (f.kind === "list" || f.kind === "phones") {
     el = h("textarea", { id, rows: 3, placeholder: ph || "", value: (D.values[key] || []).join("\n"), spellcheck: false, autocapitalize: key === "bot_aliases" ? "sentences" : "off",
       oninput: e => { D.values[key] = e.target.value.split(/[\n,]/).map(x => x.trim()).filter(Boolean); D.reset.delete(key); update(); } });
-  } else if (f.kind === "longtext") {
-    el = h("textarea", { id, rows: 10, value: D.values[key] ?? "", spellcheck: false, autocapitalize: "sentences",
+  } else if (f.kind === "longtext" || f.kind === "feeds") {
+    el = h("textarea", { id, rows: f.kind === "feeds" ? 4 : 10, placeholder: ph || "", value: D.values[key] ?? "", spellcheck: false, autocapitalize: f.kind === "feeds" ? "off" : "sentences",
       oninput: e => { D.values[key] = e.target.value; D.reset.delete(key); update(); } });
   } else if (f.kind === "int") {
     el = h("input", { id, type: "number", min: 0, inputmode: "numeric", enterkeyhint: "done", value: D.values[key], oninput: e => { D.values[key] = e.target.value === "" ? "" : Number(e.target.value); D.reset.delete(key); update(); } });
@@ -661,6 +663,8 @@ function pageAccount() {
       h("div", { class: "row" }, h("button", { class: "btn sm", type: "button", onclick: showQr }, "Link a device (QR code)"), h("button", { class: "btn sm ghost", type: "button", onclick: refreshSignal }, "Check again"))),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "Which groups it answers in, and to whom"), h("p", { class: "lead" }, "Leave empty to answer everywhere and to everyone.")),
       textField("allowed_groups"), textField("allowed_numbers")),
+    h("div", { class: "card stack" }, h("div", null, h("h3", null, "Deploy updates"), h("p", { class: "lead" }, "The groups that hear about each new version of a project.")),
+      textField("deploy_feeds"), secretField("github_token")),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "Bot identity")),
       textField("bot_name"), textField("bot_aliases"), textField("owner_number"), textField("timezone")),
   ];

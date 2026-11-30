@@ -15,6 +15,7 @@ from llmbot.media import cleanup_attachments, ffmpeg_available
 from llmbot.openrouter import BASE_URL, OpenRouter
 from llmbot.personas import Registry
 from llmbot.changelog import ChangelogService
+from llmbot.deploys import DeployService
 from llmbot.reminders import ReminderService
 from llmbot import runtime_config
 from llmbot.startup import StartupAnnouncer
@@ -107,6 +108,7 @@ def main() -> None:
     )
     bot.register(ReminderService(store, settings))  # posts the reminders that come due, also after a restart
     bot.register(ChangelogService(store, live, llm))  # announces the bot's fixed tickets, as a satirical patch note
+    bot.register(DeployService(store, live, llm))  # tells the groups that follow a project what each deploy changed
     if settings.announce_startup:
         # handle_ready runs once, after the groups are resolved: the announcement
         # can then name the model that actually serves it

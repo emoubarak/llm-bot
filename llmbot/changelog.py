@@ -16,6 +16,7 @@ import httpx
 from signalbot import ReadyHandler, SendMessage
 
 from llmbot import prompts
+from llmbot.deploys import internal_id, parse_feeds
 from llmbot.store import KIND_BOT, Store, StoredMessage
 
 logger = logging.getLogger("llmbot.changelog")
@@ -91,7 +92,10 @@ class ChangelogService(ReadyHandler):
         if self.settings.changelog_chats:
             return list(self.settings.changelog_chats)
         since = int((time.time() - ACTIVE_DAYS * 86400) * 1000)
-        return [c for c in self.store.chats_with_bot_since(since) if is_group(c)]
+        # a group that follows deploys is a work group: the bot's own shitpost patch notes stay out of it
+        work = {internal_id(f.chat) for f in parse_feeds(getattr(self.settings, "deploy_feeds", ""))}
+        work |= {f.chat.lower() for f in parse_feeds(getattr(self.settings, "deploy_feeds", ""))}
+        return [c for c in self.store.chats_with_bot_since(since) if is_group(c) and c not in work]
 
     async def look(self, bot, now: float | None = None) -> int:
         """Announce the tickets closed since the last look. Returns how many were announced."""

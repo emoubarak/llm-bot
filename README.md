@@ -20,6 +20,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "jarvis put a hat on this photo" (replying to a photo, or attaching one) | Edits the photo |
 | "Jarvis combine our two photos" | Picks the images it saw in the conversation and combines them |
 | "Jarvis answer as a philosopher" | Adopts one of your personas (see below) |
+| (a deploy of a followed project) | Tells the group what changed: "🧪 app · test" then one line per visible change, "🚀 app · prod" once it is live |
 | "Jarvis how much did you cost this month?" | Reports its spend |
 | "Jarvis who won last night?", "Jarvis what is the weather in Lyon tomorrow?" | Searches the web or asks the weather service, then answers from what it found |
 | "Jarvis who talked about a restaurant in Lyon?" | Searches the whole history by keywords, not only the latest messages |
@@ -111,6 +112,8 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `EMBED_MODEL`, `EMBED_BASE_URL` | empty | An embedding model (e.g. `embeddinggemma-2` on llama-swap; base URL defaults to `LOCAL_BASE_URL`): turns on `rank_members`, which answers "who is the most X" from what each member's messages mean, as a share of their messages, so the one who writes most does not win. Embeddings are kept in the database |
 | `CHANGELOG_REPO` | empty | A GitHub repository (`owner/name`, public): every ticket closed as done is announced in the groups as a satirical patch note in the bot's voice, within 10 minutes. Empty = off |
 | `CHANGELOG_CHATS` | the groups where the bot spoke in the last 30 days | Chats that get the patch notes, comma-separated |
+| `DEPLOY_FEEDS` | empty | Deploy updates: `Group: owner/repo, owner/repo` entries separated by `;` (one per line on the admin page). After each successful run of a repository's `deploy*` workflow on `main` (prod) or `develop` (test), the bot tells that group what changed since the previous deploy, in plain French, within 3 minutes. Add `(satire)` to an entry for the bot's own voice. A prod deploy of what was already told in test is said in one or two lines; a deploy of docs, tests or CI alone is not told. Those groups never get the satirical ticket changelog |
+| `GITHUB_TOKEN` | empty | Reads the repositories of `DEPLOY_FEEDS` (needed for private ones): a fine-grained token with read access to Actions and Contents |
 | `ATTACHMENT_RETENTION_DAYS` | `30` | Attachments older than this are deleted at startup |
 
 Indicative costs (OpenRouter, October 2026): a request with DeepSeek V4.1 Flash ≈ $0.0001 (the cheapest provider is picked), a one-minute voice note ≈ $0.001, an image or an edit with Muse Image $0.010. A local chat model costs nothing and its requests are reported at $0.

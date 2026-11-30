@@ -1,0 +1,220 @@
+"""Deploy changelog for the groups that follow a project (2026-11-30)."""
+import asyncio
+import base64
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from llmbot import deploys
+from llmbot.changelog import ChangelogService
+from llmbot.config import Settings
+from llmbot.deploys import DeployService, change_lines, internal_id, only_invisible, parse_feeds
+from llmbot.runtime_config import ConfigError, coerce
+from llmbot.store import KIND_BOT, Store, StoredMessage
+
+PIK = "pikinternalid0000000000000000000000000000000="
+AGENCY = "agencyinternali00000000000000000000000000000="
+
+
+def gid(iid):
+    return "group." + base64.b64encode(iid.encode()).decode()
+
+
+class Bot:
+    def __init__(self):
+        self.sent, self.messages = [], self
+
+    async def send(self, msg, chat):
+        self.sent.append((chat, msg.text))
+        return SimpleNamespace(timestamp=2000 + len(self.sent))
+
+
+class LLM:
+    def __init__(self, *texts):
+        self.texts, self.calls = list(texts), []
+
+    async def chat(self, **kw):
+        self.calls.append(kw)
+        t = self.texts.pop(0) if self.texts else "• rien de spécial"
+        if isinstance(t, Exception):
+            raise t
+        return SimpleNamespace(text=t)
+
+
+def commit(sha, msg, parents=1):
+    return {"sha": sha, "commit": {"message": msg}, "parents": [{}] * parents}
+
+
+class GH:
+    """api.github.com as the service reads it: runs per branch, and a compare per pair of commits."""
+
+    def __init__(self):
+        self.runs = {}      # branch -> sha
+        self.compares = {}  # "a...b" -> json
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, path, params=None):
+        if path.endswith("/actions/workflows") and "/acme/app/" not in path:
+            return Resp({"workflows": []})   # only app is deployed in these tests
+        if path.endswith("/actions/workflows"):
+            return Resp({"workflows": [{"id": 1, "state": "active", "path": ".github/workflows/deploy.yml"},
+                                       {"id": 2, "state": "active", "path": ".github/workflows/ci.yml"}]})
+        if "/workflows/1/runs" in path:
+            return Resp({"workflow_runs": [{"head_branch": b, "head_sha": s, "created_at": f"2026-11-30T0{i}:00:00Z"}
+                                           for i, (b, s) in enumerate(self.runs.items())]})
+        if "/compare/" in path:
+            key = path.rsplit("/", 1)[1]
+            return Resp(self.compares[key]) if key in self.compares else Resp({}, 404)
+        raise AssertionError(path)
+
+
+class Resp:
+    def __init__(self, data, status=200):
+        self.data, self.status_code = data, status
+
+    def json(self):
+        return self.data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import httpx
+            raise httpx.HTTPStatusError("x", request=None, response=None)
+
+
+def service(tmp_path, llm, feeds="Team: acme/app\nAgency: acme/agency (satire)"):
+    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", bot_name="Mop",
+                 deploy_feeds=feeds, github_token="t")
+    svc = DeployService(Store(tmp_path / "db.sqlite3"), s, llm)
+    gh = GH()
+    svc._client = lambda: gh
+
+    async def groups():
+        return {gid(PIK): PIK, PIK: PIK, "team": PIK, gid(AGENCY): AGENCY, AGENCY: AGENCY, "agency": AGENCY}
+    svc.groups = groups
+    return svc, gh
+
+
+def test_feeds_are_read_from_plain_lines():
+    feeds = parse_feeds("# comment\nTeam: acme/app, acme/site\n"
+                        f"{gid(AGENCY)}: acme/agency (satire)\nnot a feed")
+    assert [(f.chat, f.repos, f.tone) for f in feeds] == [
+        ("Team", ["acme/app", "acme/site"], "plain"),
+        (gid(AGENCY), ["acme/agency"], "satire")]
+    assert parse_feeds("A: o/r; B: o/s")[1].chat == "B"          # the .env form
+    assert internal_id(gid(AGENCY)) == AGENCY and internal_id(AGENCY) == AGENCY
+
+
+def test_the_admin_page_refuses_a_line_it_would_ignore():
+    assert coerce("deploy_feeds", "Team: acme/app") == "Team: acme/app"
+    with pytest.raises(ConfigError):
+        coerce("deploy_feeds", "Team acme/app")
+
+
+def test_merge_plumbing_is_left_out_and_a_pull_request_keeps_its_title():
+    lines = change_lines([
+        commit("a", "Merge pull request #421 from acme/claude/x\n\nPages: dev allowlist", 2),
+        commit("b", "Merge remote-tracking branch 'origin/develop' into develop", 2),
+        commit("c", "Merge develop into main: mobile layout pass, 404 fixes", 2),
+        commit("d", "fix(contacts): no unknown author\n\nForm-captured contacts showed it.\n\nCo-Authored-By: Claude"),
+    ])
+    assert lines == ["Pages: dev allowlist", "mobile layout pass, 404 fixes",
+                     "fix(contacts): no unknown author\n  Form-captured contacts showed it."]
+
+
+def test_docs_and_tests_only_are_not_told():
+    assert only_invisible([{"filename": "README.md"}, {"filename": "tests/test_x.py"}, {"filename": ".github/workflows/ci.yml"}])
+    assert not only_invisible([{"filename": "README.md"}, {"filename": "src/app.tsx"}])
+    assert not only_invisible([])
+
+
+def test_first_look_sets_the_markers_and_tells_nothing(tmp_path):
+    svc, gh = service(tmp_path, LLM())
+    gh.runs = {"develop": "d1", "main": "m1", "claude/preview": "p1"}
+    bot = Bot()
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent
+    assert svc.store.get_setting("deploy:acme/app:develop") == "d1"
+    assert svc.store.get_setting("deploy:acme/app:claude/preview") is None   # previews are no environment
+
+
+def test_a_test_deploy_then_its_prod_deploy(tmp_path):
+    svc, gh = service(tmp_path, LLM("- L'export PDF garde les photos\n- **Le mail** de relance part à 9 h",
+                                    "• Ce qui était en test est en ligne : l'export PDF"))
+    gh.runs = {"develop": "d1", "main": "m1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.runs = {"develop": "d2", "main": "m1"}
+    gh.compares["d1...d2"] = {"status": "ahead", "files": [{"filename": "src/pdf.ts"}],
+                              "commits": [commit("c1", "feat(pdf): keep photos in the export"), commit("c2", "fix(mail): reminder at 9")]}
+    assert asyncio.run(svc.look(bot)) == 1
+    assert bot.sent == [(PIK, "🧪 app · test\n• L'export PDF garde les photos\n• Le mail de relance part à 9 h")]
+    assert "keep photos" in svc.llm.calls[0]["messages"][1]["content"]
+    assert asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 1               # told once
+    assert svc.store.get(PIK, 2001).kind == KIND_BOT                             # a reply to it reaches the bot
+
+    gh.runs = {"develop": "d2", "main": "m2"}
+    gh.compares["m1...m2"] = {"status": "ahead", "files": [{"filename": "src/pdf.ts"}],
+                              "commits": [commit("c1", "feat(pdf): keep photos in the export"), commit("c2", "fix(mail): reminder at 9"),
+                                          commit("mm", "Merge develop into main: pdf and mail", 2)]}
+    assert asyncio.run(svc.look(bot)) == 1
+    assert bot.sent[-1][1].startswith("🚀 app · prod\n")
+    assert "already announced" in svc.llm.calls[1]["messages"][0]["content"]     # a promotion, said in short
+
+
+def test_nothing_visible_tells_nothing_and_moves_on(tmp_path):
+    svc, gh = service(tmp_path, LLM("RIEN"))
+    gh.runs = {"main": "m1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.runs = {"main": "m2"}
+    gh.compares["m1...m2"] = {"status": "ahead", "files": [{"filename": "src/x.ts"}], "commits": [commit("c", "chore: bump deps")]}
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent
+    assert svc.store.get_setting("deploy:acme/app:main") == "m2"
+    gh.runs = {"main": "m3"}
+    gh.compares["m2...m3"] = {"status": "ahead", "files": [{"filename": "docs/a.md"}], "commits": [commit("d", "docs")]}
+    asyncio.run(svc.look(bot))
+    assert len(svc.llm.calls) == 1 and svc.store.get_setting("deploy:acme/app:main") == "m3"   # no model call
+
+
+def test_a_note_the_model_could_not_write_is_tried_again(tmp_path):
+    svc, gh = service(tmp_path, LLM(RuntimeError("busy"), "• Le tableau de bord charge plus vite"))
+    gh.runs = {"main": "m1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.runs = {"main": "m2"}
+    gh.compares["m1...m2"] = {"status": "ahead", "files": [{"filename": "src/x.ts"}], "commits": [commit("c", "perf: dashboard")]}
+    assert asyncio.run(svc.look(bot)) == 0 and svc.store.get_setting("deploy:acme/app:main") == "m1"
+    assert asyncio.run(svc.look(bot)) == 1 and "plus vite" in bot.sent[0][1]
+
+
+def test_satire_is_per_group_and_a_rollback_is_said(tmp_path):
+    svc, gh = service(tmp_path, LLM("• j'ai appris à compter"),
+                      feeds="Team: acme/app\nAgency: acme/app (satire)")
+    gh.runs = {"main": "m1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.runs = {"main": "m0"}
+    gh.compares["m1...m0"] = {"status": "behind", "files": [], "commits": []}
+    asyncio.run(svc.look(bot))
+    assert sorted(c for c, _ in bot.sent) == sorted([PIK, AGENCY]) and "retour à une version précédente" in bot.sent[0][1]
+    gh.runs = {"main": "m2"}
+    gh.compares["m0...m2"] = {"status": "ahead", "files": [{"filename": "a.ts"}], "commits": [commit("c", "feat: count")]}
+    asyncio.run(svc.look(bot))
+    systems = [c["messages"][0]["content"] for c in svc.llm.calls]
+    assert len(systems) == 2 and any("shitpost" in s for s in systems) and any("plain and short" in s for s in systems)
+
+
+def test_the_bots_own_patch_notes_stay_out_of_work_groups(tmp_path):
+    store = Store(tmp_path / "db.sqlite3")
+    fun = "funinternalid00000000000000000000000000000="
+    now = int(time.time() * 1000)
+    for chat in (fun, PIK):
+        store.add(StoredMessage(chat, now - 1000, "+bot", "Mop", KIND_BOT, "salut"))
+    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/signal-bot",
+                 deploy_feeds=f"{gid(PIK)}: acme/app")
+    assert ChangelogService(store, s, LLM()).targets() == [fun]

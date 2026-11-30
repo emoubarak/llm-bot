@@ -63,6 +63,9 @@ FIELDS: dict[str, Field] = {f.key: f for f in [
     Field("attachment_retention_days", "int", live=False, minimum=1, maximum=3650),
     Field("personality", "longtext", allow_empty=False),
     Field("people", "longtext"),
+    # deploy changelog
+    Field("deploy_feeds", "feeds"),
+    Field("github_token", "secret"),
     # fixed messages
     *[Field(k, "message", allow_empty=False) for k in MESSAGE_DEFAULTS],
 ]}
@@ -102,6 +105,12 @@ def coerce(key: str, raw):
         if not f.allow_empty:
             raise ConfigError("This field cannot be empty.")
         return ""
+    if k == "feeds":
+        from llmbot.deploys import feed_errors
+        if bad := feed_errors(text):
+            raise ConfigError(f"Not understood: \"{bad[0][:60]}\". One group per line: "
+                              "Group name: owner/repo, owner/repo (add \"(satire)\" for the bot's own voice).")
+        return text
     if k == "longtext":
         if len(text) > 6000:
             raise ConfigError("At most 6000 characters.")

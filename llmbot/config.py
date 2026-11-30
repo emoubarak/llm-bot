@@ -129,6 +129,10 @@ class Settings:
     local_also_models: list[str] = field(default_factory=list)
     embed_base_url: str = ""
     changelog_chats: list[str] = field(default_factory=list)
+    # Deploy changelog: "Group: owner/repo, owner/repo (satire)" per line (llmbot/deploys.py), and the GitHub token
+    # that reads those repositories (private ones need it; read access to Actions and Contents is enough).
+    deploy_feeds: str = ""
+    github_token: str = ""
 
     # The fixed messages the bot posts itself, editable from the admin page ({names} are filled in).
     msg_loading: str = MESSAGE_DEFAULTS["msg_loading"]
@@ -198,6 +202,8 @@ class Settings:
             local_also_models=_list(e.get("LOCAL_ALSO_MODELS")),
             embed_base_url=(e.get("EMBED_BASE_URL") or "").strip(),
             changelog_chats=_list(e.get("CHANGELOG_CHATS")),
+            deploy_feeds="\n".join(x.strip() for x in (e.get("DEPLOY_FEEDS") or "").split(";") if x.strip()),
+            github_token=(e.get("GITHUB_TOKEN") or "").strip(),
             allowed_numbers=_list(e.get("ALLOWED_NUMBERS")),
             owner_number=(e.get("OWNER_NUMBER") or "").strip(),
             rate_limit_per_hour=int(e.get("RATE_LIMIT_PER_HOUR") or cls.rate_limit_per_hour),
