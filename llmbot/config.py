@@ -20,6 +20,7 @@ def _bool(value: str | None, default: bool) -> bool:
 # The messages the bot posts by itself: key -> default text. The {names} each one may use are in MESSAGE_PLACEHOLDERS.
 MESSAGE_DEFAULTS = {
     "msg_loading": "One moment, the model is loading or busy.",
+    "msg_queued": "{ahead} requests before this one.",
     "msg_rate_limit": "Slow down: {limit} requests per hour limit reached.",
     "msg_cleared": "Done, starting fresh here: I forget everything said before. ({hidden} messages hidden, nothing deleted.)",
     "msg_model_error": "The model did not answer ({error}).",
@@ -29,7 +30,7 @@ MESSAGE_DEFAULTS = {
     "msg_reminder_late": "(sorry, late: I was offline)",
 }
 MESSAGE_PLACEHOLDERS = {
-    "msg_rate_limit": ("limit",), "msg_cleared": ("hidden",), "msg_model_error": ("error",),
+    "msg_queued": ("ahead",), "msg_rate_limit": ("limit",), "msg_cleared": ("hidden",), "msg_model_error": ("error",),
     "msg_restarted": ("model", "where"),
 }
 
@@ -136,6 +137,7 @@ class Settings:
 
     # The fixed messages the bot posts itself, editable from the admin page ({names} are filled in).
     msg_loading: str = MESSAGE_DEFAULTS["msg_loading"]
+    msg_queued: str = MESSAGE_DEFAULTS["msg_queued"]
     msg_rate_limit: str = MESSAGE_DEFAULTS["msg_rate_limit"]
     msg_cleared: str = MESSAGE_DEFAULTS["msg_cleared"]
     msg_model_error: str = MESSAGE_DEFAULTS["msg_model_error"]

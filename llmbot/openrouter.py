@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import heapq
+import itertools
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 import httpx
@@ -28,6 +31,57 @@ LOCAL_CHAT_DEADLINE = 300.0
 LOCAL_STT_DEADLINE = 60.0
 # A server that answers 503 is starting (llama-swap loading a model): one more try after this pause.
 LOCAL_RETRY_PAUSE = 5.0
+
+
+# Who goes first on a local server that answers one call at a time: (band, order), lowest first. A request's
+# answer is band 0 in the order it arrived, so the next step of a request already started (after a tool) passes
+# before a newer request, and answers come out one after the other instead of all at the end. Band 1 is work
+# nobody waits for (an image description). Unset: band 0, in the order of the call.
+BAND_ANSWER, BAND_BACKGROUND = 0, 1
+_order = itertools.count()
+turn_priority: ContextVar[tuple[int, int] | None] = ContextVar("turn_priority", default=None)
+
+
+def next_order() -> int:
+    return next(_order)
+
+
+class Turns:
+    """One call at a time, the waiting one with the lowest priority first (FIFO among equals)."""
+
+    def __init__(self) -> None:
+        self._busy = False
+        self._waiting: list[tuple[tuple[int, int], int, asyncio.Future]] = []
+        self._tie = itertools.count()
+
+    def waiting(self) -> int:
+        return sum(1 for *_, f in self._waiting if not f.done())
+
+    async def __aenter__(self) -> None:
+        priority = turn_priority.get() or (BAND_ANSWER, next_order())
+        if not self._busy and not self.waiting():
+            self._busy = True
+            return
+        fut = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._waiting, (priority, next(self._tie), fut))
+        try:
+            await fut
+        except asyncio.CancelledError:
+            if fut.done() and not fut.cancelled():  # the turn was given just as the call was cancelled: pass it on
+                self._release()
+            fut.cancel()
+            raise
+
+    async def __aexit__(self, *exc) -> None:
+        self._release()
+
+    def _release(self) -> None:
+        while self._waiting:
+            *_, fut = heapq.heappop(self._waiting)
+            if not fut.done():
+                fut.set_result(None)  # still busy: the turn goes straight to it
+                return
+        self._busy = False
 
 
 class OpenRouterError(Exception):
@@ -95,8 +149,8 @@ class OpenRouter:
         self._retired: list[httpx.AsyncClient] = []
         self._models: dict[str, ModelInfo] | None = None
         # A local server serves one request at a time (and a model swap can take minutes): chat calls take
-        # turns, and a call's deadline starts when its turn does, not while it waits behind another.
-        self._local_turn = asyncio.Semaphore(1)
+        # turns by priority (see Turns), and a call's deadline starts when its turn does, not while it waits.
+        self._local_turn = Turns()
         self._build(api_key, base_url, local, client)
 
     def _build(self, api_key: str, base_url: str, local: bool, client: httpx.AsyncClient | None = None) -> None:

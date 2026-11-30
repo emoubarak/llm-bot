@@ -51,8 +51,12 @@ class FakeLLM:
     script: list = field(default_factory=list)
     # When set, image generation waits for this event (to test concurrency)
     image_gate: asyncio.Event | None = None
+    # When set, every chat call waits for this event (to pile requests up)
+    chat_gate: asyncio.Event | None = None
 
     async def chat(self, *, model, messages, temperature=0.7, max_tokens=1000, tools=None, retry_on_truncation=True):
+        if self.chat_gate is not None:
+            await self.chat_gate.wait()
         self.chat_calls.append({"model": model, "messages": messages, "temperature": temperature, "tools": tools,
                                 "max_tokens": max_tokens})
         if self.script:

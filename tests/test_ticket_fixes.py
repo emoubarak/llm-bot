@@ -289,7 +289,8 @@ async def test_requests_of_one_person_do_not_overlap(mocker, tmp_path):
     h.llm.chat = slow
     await h.run(*[group_message(PAUL, f"jarvis {i}") for i in range(3)], drain=False)
     await h.handler.drain()
-    assert peak == 1 and len(h.sent_texts()) == 3
+    # the one waiting behind is replaced by the newer one (tests/test_queue.py): two answers, never at once
+    assert peak == 1 and len(h.sent_texts()) == 2
 
 
 # ── #3 images ───────────────────────────────────────────────────────────────

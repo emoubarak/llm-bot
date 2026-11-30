@@ -19,7 +19,7 @@ from llmbot.agent import Agent, AgentRequest
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.media import audio_for_model, foreign_script, is_audio, is_image, load_image, mp3_pieces, save_attachment
-from llmbot.openrouter import OpenRouter, OpenRouterError, data_url
+from llmbot.openrouter import BAND_ANSWER, BAND_BACKGROUND, OpenRouter, OpenRouterError, data_url, next_order, turn_priority
 from llmbot.runtime_config import UUID_RE
 from llmbot.store import KIND_BOT, KIND_IMAGE, KIND_TEXT, KIND_VOICE, Store, StoredMessage
 from llmbot.syncflag import is_sync
@@ -39,6 +39,8 @@ DESCRIBE_BUDGET = 60  # seconds for all the descriptions of one message
 # A local model that has not started answering after this long is loading or busy: say so once.
 LOADING_NOTICE_SECONDS = 20
 LOADING_NOTICE = MESSAGE_DEFAULTS["msg_loading"]  # the default; the page can change it
+# A request with this many requests before it on a local model hears at once how many, instead of silence.
+QUEUE_NOTICE_AHEAD = 3
 # Window of the rate limit, in ms.
 LIMIT_WINDOW_MS = 3_600_000
 # The tag a description takes in a message's text (older rows have no description saved apart from it).
@@ -88,6 +90,12 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         self._person_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._warned: set[str] = set()
         self._answering: set[tuple[str, int]] = set()  # (chat, ts) of the requests being answered
+        # (chat, ts) -> arrival order of the requests not finished yet, to tell a request how many are before it
+        self._in_line: dict[tuple[str, int], int] = {}
+        # (person, chat) -> the request of theirs waiting behind the one being answered: a newer one replaces it,
+        # and the replaced ones go to the model with it so nothing they asked is lost
+        self._waiting: dict[tuple[str, str], tuple[str, int]] = {}
+        self._replaced: dict[tuple[str, str], list[StoredMessage]] = defaultdict(list)
 
     def _compile_names(self) -> re.Pattern:
         names = [self.settings.bot_name, *self.settings.bot_aliases]
@@ -432,6 +440,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         several images: each one gets its sentence, within DESCRIBE_BUDGET in all."""
         if not await self._can_describe():
             return
+        turn_priority.set((BAND_BACKGROUND, next_order()))  # after every answer waiting for the local model
         images, found = rec.images()[:MAX_DESCRIBED], {}
 
         async def describe_all() -> None:
@@ -594,20 +603,46 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
 
     async def _converse(self, c: DataMessageContext, rec: StoredMessage) -> None:
         """Natural-language mode: the agent reads the request and decides what to do. One request at a time
-        per person: the next one is counted against the limit only once this one is."""
-        key = (rec.chat_id, rec.ts)
+        per person: the next one is counted against the limit only once this one is. Of the requests a person
+        sends in a chat while one of theirs is being answered, only the last waits; the ones it replaced are
+        handed to the model with it, so a burst costs one answer and none of it is lost."""
+        key, who = (rec.chat_id, rec.ts), (rec.author_id, rec.chat_id)
+        order = next_order()
+        turn_priority.set((BAND_ANSWER, order))  # this task's model calls take turns in the order requests came
         self._answering.add(key)
+        if (before := self._waiting.get(who)) is not None:
+            self._in_line.pop(before, None)  # replaced: no longer before anyone in the line
+        self._waiting[who] = key
+        self._in_line[key] = order
         try:
             async with self._person_locks[rec.author_id]:
-                await self._answer(c, rec)
+                if self._waiting.get(who) != key:
+                    logger.info("request %s replaced by a newer one from the same person", rec.ts)
+                    self._replaced[who].append(rec)
+                    return
+                del self._waiting[who]
+                await self._answer(c, rec, order, replaced=self._replaced.pop(who, []))
         finally:
             self._answering.discard(key)
+            self._in_line.pop(key, None)
 
-    async def _answer(self, c: DataMessageContext, rec: StoredMessage) -> None:
+    async def _answer(self, c: DataMessageContext, rec: StoredMessage, order: int | None = None,
+                      replaced: list[StoredMessage] | None = None) -> None:
         slot = await self._reserve(c, rec, USAGE_CHAT)
         if slot is None:
             return
+        ahead = sum(1 for o in self._in_line.values() if order is not None and o < order)
+        queued = self.settings.local_chat and ahead >= QUEUE_NOTICE_AHEAD
+        if queued:
+            try:  # not stored: it is not an answer
+                await c.reply(SendMessage(text=message(self.settings, "msg_queued", ahead=ahead)))
+            except Exception:
+                logger.exception("queue notice failed")
         thread = self.store.conversation_thread(rec.chat_id, rec.ts) or [rec]
+        if replaced:  # what the same person asked while waiting, before this request: the model answers it all
+            seen = {m.ts for m in thread}
+            earlier = sorted([*thread[:-1], *(m for m in replaced if m.ts not in seen)], key=lambda m: m.ts)
+            thread = [*earlier, thread[-1]]
         quoted = self._quoted(c, rec)
         window = self.store.recent(rec.chat_id, self.settings.context_messages, before_ts=thread[0].ts)
         images_used = self.store.count_usage(rec.author_id, USAGE_IMAGE, int(time.time() * 1000) - 86_400_000)
@@ -620,7 +655,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         )
         await c.start_typing()
         # a local model can take minutes to load or to get its turn: tell the group once, not after the deadline
-        notice = asyncio.create_task(self._loading_notice(c)) if self.settings.local_chat else None
+        notice = asyncio.create_task(self._loading_notice(c)) if self.settings.local_chat and not queued else None
         if notice is not None:
             req.on_model_reply = notice.cancel  # the model answered: it was not waiting any more
         try:
