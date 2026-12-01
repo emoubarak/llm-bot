@@ -476,3 +476,13 @@ def test_personality_is_editable_and_reaches_the_system_prompt():
     req = AgentRequest(chat_id="g", chat_name=None, user_id="u", thread=[], window=[], quoted=None, images_remaining=1)
     system = Agent(replace(base, personality="Be mean, always."), None, None, Registry([]), ZoneInfo("UTC"))._system(req)
     assert "Be mean, always." in system and "sharp and sarcastic" not in system
+
+
+def test_auth_off_opens_the_page_but_still_needs_the_page_header(admin, monkeypatch):
+    """ADMIN_AUTH=off (private network only): no sign-in, state says so (no « Sign out »), a write without X-Admin is refused."""
+    monkeypatch.setenv("ADMIN_AUTH", "off")
+    r = httpx.get(admin.base + "/api/state")
+    assert r.status_code == 200 and r.json()["auth"] is False
+    assert httpx.put(admin.base + "/api/config", json={}).status_code == 403
+    monkeypatch.setenv("ADMIN_AUTH", "")
+    assert httpx.get(admin.base + "/api/state").status_code == 401

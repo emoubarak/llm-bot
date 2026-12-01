@@ -207,6 +207,7 @@ class AdminService:
             "fields": fields,
             "tools": self._tools(s),
             "restart_pending": pending,
+            "auth": not auth_off(),   # false: no sign-in, the page hides « Sign out »
             "tool_switches": rc.TOOL_SWITCHES,
         }
 
@@ -425,6 +426,12 @@ def _hint(secret: str) -> str:
 # e.g. a launcher page that groups your tools in one window. Empty: nobody else.
 FRAME_ANCESTORS = " ".join(["'self'", *os.environ.get("ADMIN_FRAME_ANCESTORS", "").split()])
 
+
+def auth_off() -> bool:
+    """ADMIN_AUTH=off: the page needs no password (it is reachable only over a private network you alone use, such as
+    a tailnet). Changes still need the page's own X-Admin header, which another site cannot send."""
+    return os.environ.get("ADMIN_AUTH", "").strip().lower() in ("off", "none", "0", "false", "no")
+
 class _Handler(BaseHTTPRequestHandler):
     admin: AdminService
     server_version = "signal-bot-admin"
@@ -471,7 +478,7 @@ class _Handler(BaseHTTPRequestHandler):
         return jar[COOKIE].value if COOKIE in jar else None
 
     def _authed(self) -> bool:
-        return self.admin.valid_session(self._session())
+        return auth_off() or self.admin.valid_session(self._session())
 
     def _behind_proxy(self) -> bool:
         """Proxied by a server on this machine (`tailscale serve`): only then are its

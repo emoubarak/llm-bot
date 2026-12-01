@@ -8,7 +8,7 @@ import httpx
 from dotenv import load_dotenv
 from signalbot import SignalBot
 
-from llmbot.admin import AdminService
+from llmbot.admin import AdminService, auth_off
 from llmbot.config import LiveSettings, Settings
 from llmbot.handler import LLMHandler
 from llmbot.media import cleanup_attachments, ffmpeg_available
@@ -92,13 +92,13 @@ def main() -> None:
     })
     logging.getLogger("signalbot").propagate = False  # signalbot installs its own handler
     handler = LLMHandler(settings, store, llm, registry)
-    if live.admin_token:
+    if live.admin_token or auth_off():
         try:
             AdminService(live, env_settings, store, llm, handler).start()
         except OSError as e:  # a busy port must not keep the bot from answering
             log.error("admin page could not start on %s:%s (%s)", live.admin_host, live.admin_port, e)
     else:
-        log.info("admin page is off (set ADMIN_TOKEN to turn it on)")
+        log.info("admin page is off (set ADMIN_TOKEN, or ADMIN_AUTH=off on a private network, to turn it on)")
     bot.register(
         handler,
         # the owner is always let in: the handler decides who else (_may_talk)

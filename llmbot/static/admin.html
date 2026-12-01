@@ -684,7 +684,7 @@ function pageBehavior() {
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "Startup")),
       boolField("announce_startup"), textField("attachment_retention_days")),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "Maintenance"), h("p", { class: "lead" }, "A restart lets the bot finish the replies in progress. It comes back by itself when it runs in a container.")),
-      h("div", { class: "row" }, h("button", { class: "btn", onclick: restart }, "Restart the bot"), h("button", { class: "btn ghost", onclick: logout }, "Sign out"))),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: restart }, "Restart the bot"), S.auth === false ? null : h("button", { class: "btn ghost", onclick: logout }, "Sign out"))),
   ];
 }
 

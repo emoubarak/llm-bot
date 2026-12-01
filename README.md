@@ -104,6 +104,8 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `DESCRIBE_IMAGES` | `false` | Describe every incoming image with the chat model (one vision call each, up to 4 per album), so summaries and search cover photos. Local model: one that reads images, and only while it is already loaded |
 | `LATE_REPLY_MINUTES` | `10` | A message delivered this long after Signal's server got it (the bot was off) is stored, not answered. 0 = answer anyway |
 | `ADMIN_TOKEN` | empty | Password of the admin page; the page is off without it |
+| `ADMIN_AUTH` | empty | `off`: the admin page needs no password (and starts without `ADMIN_TOKEN`); only on a private network you alone use, such as your own tailnet |
+| `ADMIN_FRAME_ANCESTORS` | empty | Origins allowed to show the admin page in a frame, space separated |
 | `ADMIN_PORT` / `ADMIN_HOST` | `8090` / `127.0.0.1` | Where the admin page listens (in Docker, compose sets the host; `ADMIN_BIND` picks the address on the machine) |
 | `DISABLED_TOOLS` | empty | Tools switched off, comma separated (the admin page edits this) |
 | `WEB_TOOLS` | `true` | Offer the free tools: web search, reading a link, weather, time in another timezone, calculator |
