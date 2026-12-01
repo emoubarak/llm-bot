@@ -102,7 +102,10 @@ def test_logout_ends_the_session(admin):
 
 def test_responses_carry_security_headers(admin):
     r = httpx.get(admin.base + "/")
-    assert r.headers["x-frame-options"] == "DENY" and "default-src 'self'" in r.headers["content-security-policy"]
+    csp = r.headers["content-security-policy"]
+    assert "default-src 'self'" in csp
+    # framed only by itself (plus ADMIN_FRAME_ANCESTORS, empty here), never by another site
+    assert "frame-ancestors 'self'" in csp and "x-frame-options" not in r.headers
     assert r.headers["cache-control"] == "no-store"
 
 

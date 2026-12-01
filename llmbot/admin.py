@@ -420,6 +420,11 @@ def _hint(secret: str) -> str:
     return ("…" + secret[-4:]) if len(secret) >= 12 else ("•" * len(secret))
 
 
+
+# Who may show the admin page inside a frame: itself, plus the origins in ADMIN_FRAME_ANCESTORS (space separated),
+# e.g. a launcher page that groups your tools in one window. Empty: nobody else.
+FRAME_ANCESTORS = " ".join(["'self'", *os.environ.get("ADMIN_FRAME_ANCESTORS", "").split()])
+
 class _Handler(BaseHTTPRequestHandler):
     admin: AdminService
     server_version = "signal-bot-admin"
@@ -435,10 +440,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                         "script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+                         "script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                         f"frame-ancestors {FRAME_ANCESTORS}")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
