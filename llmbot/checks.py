@@ -42,9 +42,9 @@ _SECOND_PERSON = r"(?:t'es|t'as|t'étais|tu|toi|ton|ta|tes|t'|te)"
 
 
 def wrong_addressee(reply: str, author_names: set[str], others: dict[str, set[str]], request: str) -> str | None:
-    """The name of another member the reply calls out as "tu" ("t'es trop fort Youssef t'as dû…", "Youssef,
+    """The name of another member the reply calls out as "tu" ("t'es trop fort Victor t'as dû…", "Victor,
     t'as…") when the request is someone else's and does not name them. Only a name used to call someone: right
-    before a second person word. "le caca de Youssef", "que Sam Gel a", "Mehdi, lui, il…" speak about them. None when it looks right."""
+    before a second person word. "le caca de Victor", "que Ben Roc a", "Arthur, lui, il…" speak about them. None when it looks right."""
     asked = _fold(request)
     if re.search(r"tout le monde|\bchacun|\bchaque\b|everyone|\btous\b|\bvous\b", asked):
         return None   # "roast tout le monde": every member is spoken to
@@ -69,7 +69,7 @@ _FILLER = {"wsh", "wesh", "yo", "mdr", "ptdr", "wallah", "frr", "frero", "gros",
 
 
 def _pairs(text: str) -> set[str]:
-    """Two-word phrases, never across punctuation ("Sam Gel, le climat" gives no "gel climat")."""
+    """Two-word phrases, never across punctuation ("Ben Roc, le climat" gives no "roc climat")."""
     out = set()
     for chunk in re.split(r"[,.;:!?…()\[\]\"«»\n]+", _fold(text)):
         words = [w for w in _WORD.findall(chunk) if len(w) >= 3 and w not in STOPWORDS]
@@ -78,16 +78,16 @@ def _pairs(text: str) -> set[str]:
 
 
 def recycled(reply: str, own: list[str], asked: str, names: set[str] = frozenset()) -> list[str]:
-    """Two-word phrases of the reply ("caca youssef", "grand courtois") already in the bot's own earlier replies
+    """Two-word phrases of the reply ("caca victor", "grand courtois") already in the bot's own earlier replies
     (twice, or once when it names a member) and nowhere in what is asked: a running joke leaking into another
-    subject. Pairs of names and fillers ("sam gel", "wsh sam", "mehdiurge attends") do not count."""
+    subject. Pairs of names and fillers ("ben roc", "wsh ben", "arthurge attends") do not count."""
     seen: dict[str, int] = {}
     for text in own:
         for p in _pairs(text):
             seen[p] = seen.get(p, 0) + 1
     named = {w for n in names for w in _WORD.findall(_fold(n))}
-    # twice is a loop; once is enough when it is about a member ("caca youssef", "tonton kilian"): a nickname-joke.
-    # Only names, or a name and a filler ("sam gel", "wsh sam"), is no joke.
+    # twice is a loop; once is enough when it is about a member ("caca victor", "tonton marcel"): a nickname-joke.
+    # Only names, or a name and a filler ("ben roc", "wsh ben"), is no joke.
     mine = {p for p, n in seen.items() if not set(p.split()) <= named | _FILLER
             and (n >= 2 or set(p.split()) & named)}
     asked_pairs = _pairs(asked)
@@ -124,7 +124,7 @@ def limit_request(text: str) -> tuple[int | None, bool]:
     """A length a message addressed to the bot asks for, in sentences (0: no more limit), and whether it is a
     rule for the chat ("limite-toi à deux phrases par message", "tes réponses doivent être courtes") or for this
     reply only ("en 4 lignes max", "réponse courte"). (None, False) when it says nothing about the reply's
-    length ("10 blagues, une ligne max chacune", "c'est bien une phrase de Youssef ?")."""
+    length ("10 blagues, une ligne max chacune", "c'est bien une phrase de Victor ?")."""
     if _LIFT.search(text):
         return 0, True
     standing = bool(_STANDING.search(text))
@@ -148,7 +148,7 @@ def save_limit(store, chat_id: str, sentences: int) -> None:
 
 
 # A sentence ends on . ! ? … followed by a space or the end ("lemonde.fr", "97.500", "+3.2" go on), or at a line
-# break; a numbered list item ("1. Youssef") is one line.
+# break; a numbered list item ("1. Victor") is one line.
 _SENTENCE = re.compile(r"(?:^\s*\d+[.)]\s+)?(?:[^.!?…\n]|[.!?…](?=\S))+(?:[.!?…]+(?=\s|$)|\n+|$)", re.M)
 
 

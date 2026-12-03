@@ -40,9 +40,9 @@ _XML_PARAM = re.compile(r"<parameter=([\w.-]+)>\s*(.*?)\s*</parameter>", re.S)
 # The character asks for this slang ("mdr", "wallah"), and a small model turns it into a tic (2026-11-29, Inkling 2
 # Mini): 30 of its 42 replies since the new character opened on "mdr" or "wallah" (Qwen3.8: 1 of 13). Only words
 # that are nothing but a tic: "bon", "gros", "ah" open real sentences ("Bon appétit", "Gros débat").
-# The asker's name at the start is left alone: "Mehdiurge, sans conteste : 637 messages" is an answer.
+# The asker's name at the start is left alone: "Arthurge, sans conteste : 637 messages" is an answer.
 _INTERJECTION = re.compile(r"^\s*(mdr+|ptdr+|lol|xd|wallah|wesh|wsh|frr|fr[ée]ro)\b[\s,.!:;]*", re.I)
-# "Mehdiurge: Mehdiurge: simo…": the same "Name:" written twice in a row
+# "Arthurge: Arthurge: lilo…": the same "Name:" written twice in a row
 _DOUBLE_LABEL = re.compile(r"^(\s*[^\W\d][^:\n]{0,40}:\s*)(?:\1)+", re.M)
 TIC_MEMORY = 5   # the bot's last replies in the chat whose opening word is not repeated
 
@@ -316,7 +316,7 @@ LIST_REMINDERS_TOOL = {"type": "function", "function": {
 REMEMBER_WHO_TOOL = {"type": "function", "function": {
     "name": "remember_who",
     "description": "Saves another name of a member of this chat, only when the message you answer tells it "
-                   "(\"OT c'est Othman\", \"Simo = Samgel\", the answer to your \"c'est qui X ?\"): the member's "
+                   "(\"OZ c'est Oscar\", \"Lilo = Benroc\", the answer to your \"c'est qui X ?\"): the member's "
                    "name and their other names. Never for someone outside the chat, never from a guess or a joke, "
                    "never for a name already listed under Who is who.",
     "parameters": {"type": "object", "properties": {
@@ -595,8 +595,8 @@ class Agent:
 
     def _authors(self, chat_id: str, name: str) -> set[str]:
         """The members a name designates: one of their display names, or a name on their line of the who-is-who
-        note ("Tronji" for OT), accents and capitals ignored; failing an exact name, the ones whose name starts
-        with it ("Sam" for "Sam Gel")."""
+        note ("Nino" for OZ), accents and capitals ignored; failing an exact name, the ones whose name starts
+        with it ("Ben" for "Ben Roc")."""
         want = stats._fold(" ".join(name.split()))
         aliases = {a: {stats._fold(n) for n in names} for a, names in self._member_aliases(chat_id).items()}
         exact = {a for a, known in aliases.items() if want in known}
@@ -650,7 +650,7 @@ class Agent:
     def _remember_who(self, raw, about=None, chat_id: str | None = None) -> str:
         """Add "a = b = c (about)" to the who-is-who note, saved like a change from the admin page. A name already
         in a line merges into it. Only for the chat's members: other names in a chat are clichés and jokes
-        ("Gérard 54 ans"), not people to remember (Mehdi, 2026-11-24)."""
+        ("Gérard 54 ans"), not people to remember (owner, 2026-11-24)."""
         names = [" ".join(str(n).replace("=", " ").split()) for n in
                  (raw if isinstance(raw, list) else str(raw or "").split("="))]
         names = list(dict.fromkeys(n for n in names if n))
@@ -691,7 +691,7 @@ class Agent:
 
     def _who_is_who(self, req: AgentRequest) -> str:
         """The members of the chat with the display names each one had, and the owner's note of nicknames: people
-        call each other by first names and nicknames ("OT", "Tronji", "Othman" are one person) (2026-11-24)."""
+        call each other by first names and nicknames ("OZ", "Nino", "Oscar" are one person) (2026-11-24)."""
         members = []
         for names in (self._member_names(req.chat_id) if self.store else {}).values():
             members.append(names[0] + (f" (earlier display names: {', '.join(names[1:])})" if names[1:] else ""))
@@ -703,7 +703,7 @@ class Agent:
               "names look alike. Any other name is not someone of the group: a famous person by that name, or the " \
               "cliché, example or joke character the name evokes. Answer about that, as if it were obvious: never " \
               "ask who it is, never say you do not know them, never point out they are not a member. When a " \
-              "message tells another name of a member (\"Tronji c'est OT\"), call remember_who."
+              "message tells another name of a member (\"Nino c'est OZ\"), call remember_who."
         if members:
             out += "\nMembers here: " + "; ".join(members) + "."
         if note:
@@ -713,7 +713,7 @@ class Agent:
     def _speaker_note(self, author: str) -> str:
         """Who "tu" and "je" are in the message being answered. Without it the local model took "ta mère" said to
         it for somebody else's mother ("sa mère c'est la vraie stoïcienne") and talked to the author about them
-        ("le GPU de Mehdiurge", to Mehdiurge) (2026-11-24)."""
+        ("le GPU d'Arthurge", to Arthurge) (2026-11-24)."""
         me = self.settings.bot_name
         return (f"(Written by {author}. Where {author} speaks to you, the second person (tu, toi, ta, ton, tes; you, "
                 f"your; darija nta, nti, dyalek, the -k ending as in mok, bok, jdek) means you, {me}, and the first "

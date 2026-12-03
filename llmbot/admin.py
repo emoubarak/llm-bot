@@ -67,7 +67,7 @@ TOOL_INFO = {
     "rank_members": ("Who is the most…", "Answers \u201cwho is the most X\u201d from what each member's messages mean (an embedding model reads them), not from who writes most.", "Conversation"),
     "member_stats": ("Count who says what", "Counts each member's messages, most used words, expressions and laughs, so the bot never guesses them.", "Conversation"),
     "remind": ("Reminders", "Schedules a message in the group at a given time (\u201cremind us at 8 pm\u201d). Reminders survive a restart.", "Conversation"),
-    "remember_who": ("Remember who is who", "When someone says who somebody is (\u201cOT is Othman\u201d), adds it to the People list of the Behavior page.", "Conversation"),
+    "remember_who": ("Remember who is who", "When someone says who somebody is (\u201cOT is Oscar\u201d), adds it to the People list of the Behavior page.", "Conversation"),
     "get_spend": ("Bot cost", "Says how much the bot has cost today and over 30 days.", "Utilities"),
 }
 ALWAYS_ON = ("get_history", "Reread the history", "Finds what was said earlier in the group.", "Utilities")

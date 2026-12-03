@@ -1,4 +1,4 @@
-"""Who is the most <something> in the group, by meaning (Mehdi, 2026-11-29: "il se base sur les occurrences plus
+"""Who is the most <something> in the group, by meaning (owner, 2026-11-29: "il se base sur les occurrences plus
 que sur le sens"). Asked "qui est le plus muslim / gay / démiurgique", the bot counted words with member_stats, and
 the member who writes three times more than the others came first every time.
 

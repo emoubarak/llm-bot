@@ -1,5 +1,5 @@
 """Who "tu" and "je" are (2026-11-24): told "et ta mère ?", the bot answered about somebody else's mother
-("sa mère c'est la vraie stoïcienne"), and talked about the author to the author ("le GPU de Mehdiurge")."""
+("sa mère c'est la vraie stoïcienne"), and talked about the author to the author ("le GPU d'Arthurge")."""
 from __future__ import annotations
 
 from tests.conftest import CHAT_ID, LEA, Harness, bot_quote, group_message
@@ -33,11 +33,11 @@ async def test_the_prompt_lists_members_with_their_old_display_names_and_the_not
     from dataclasses import replace
     old_name = (LEA[0], LEA[1], "Lili")
     await harness.run(group_message(old_name, "salut"))
-    harness.handler.agent.settings = replace(harness.handler.agent.settings, people="OT = Tronji = Othman")
-    await harness.run(group_message(LEA, "jarvis qui est Tronji"))
+    harness.handler.agent.settings = replace(harness.handler.agent.settings, people="OZ = Nino = Oscar")
+    await harness.run(group_message(LEA, "jarvis qui est Nino"))
     system = _system(harness)
     assert "Lea (earlier display names: Lili)" in system
-    assert "OT = Tronji = Othman" in system and "Jarvis (earlier" not in system
+    assert "OZ = Nino = Oscar" in system and "Jarvis (earlier" not in system
 
 
 async def test_remember_who_merges_into_the_note_and_is_saved(harness: Harness):
@@ -76,11 +76,11 @@ def test_remember_who_refuses_names_outside_the_chat():
     from llmbot.config import Settings
     from llmbot.store import KIND_TEXT, Store, StoredMessage
     store = Store(":memory:")
-    store.add(StoredMessage(chat_id="g", ts=1, author_id="u1", author_name="OT", kind=KIND_TEXT, text="yo"))
+    store.add(StoredMessage(chat_id="g", ts=1, author_id="u1", author_name="OZ", kind=KIND_TEXT, text="yo"))
     a = Agent(Settings(signal_service="x", phone_number="+33600000000", local_base_url="http://x"),
               store, None, None, ZoneInfo("UTC"))
     assert a._remember_who(["Zakaria"], "Badr's cousin", chat_id="g").startswith("Not saved")
     assert a._remember_who(["Gérard", "Gégé"], chat_id="g").startswith("Not saved")
-    assert a._remember_who(["Tronji", "OT"], chat_id="g").startswith("Saved")
-    assert a._remember_who(["Othman", "Tronji"], chat_id="g").startswith("Saved")  # Tronji is in the note now
-    assert a.settings.people == "Tronji = OT = Othman"
+    assert a._remember_who(["Nino", "OZ"], chat_id="g").startswith("Saved")
+    assert a._remember_who(["Oscar", "Nino"], chat_id="g").startswith("Saved")  # Nino is in the note now
+    assert a.settings.people == "Nino = OZ = Oscar"

@@ -93,7 +93,7 @@ async def test_a_person_who_asks_again_while_waiting_gets_one_answer_to_the_last
 async def test_a_request_far_down_the_line_hears_it_at_once(mocker, tmp_path):
     h = Harness(mocker, tmp_path, local_base_url=LOCAL_URL)
     h.llm.chat_gate = asyncio.Event()
-    people = [PAUL, LEA, ("+33633333333", "33333333-3333-3333-3333-333333333333", "Sam"),
+    people = [PAUL, LEA, ("+33633333333", "33333333-3333-3333-3333-333333333333", "Ben"),
               ("+33644444444", "44444444-4444-4444-4444-444444444444", "Ines")]
     for p in people:
         await h.run(group_message(p, f"Jarvis a question from {p[2]}"), drain=False)
@@ -107,7 +107,7 @@ async def test_a_request_far_down_the_line_hears_it_at_once(mocker, tmp_path):
 async def test_no_line_notice_on_openrouter(mocker, tmp_path):
     h = Harness(mocker, tmp_path)
     h.llm.chat_gate = asyncio.Event()
-    for i, p in enumerate([PAUL, LEA, ("+33633333333", "33333333-3333-3333-3333-333333333333", "Sam"),
+    for i, p in enumerate([PAUL, LEA, ("+33633333333", "33333333-3333-3333-3333-333333333333", "Ben"),
                            ("+33644444444", "44444444-4444-4444-4444-444444444444", "Ines")]):
         await h.run(group_message(p, f"Jarvis question {i}"), drain=False)
     await asyncio.sleep(0.01)

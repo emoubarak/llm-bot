@@ -1,5 +1,5 @@
 """Deploy changelog: when a project is deployed (a successful run of its `deploy*` GitHub workflow), the bot tells
-the groups that follow it what changed, in plain words (Mehdi, 2026-11-30: "ajouter le bot au groupe [du projet] pour
+the groups that follow it what changed, in plain words (owner, 2026-11-30: "ajouter le bot au groupe [du projet] pour
 qu'il nous fasse des update de changelog dès qu'un truc est modifié sur [le projet] test ou prod").
 
 The feeds come from the `deploy_feeds` setting, one group per line:

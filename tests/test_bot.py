@@ -139,20 +139,20 @@ async def test_the_prompt_asks_for_exactly_what_is_asked_without_a_lecture(harne
 
 async def test_make_meme_gets_the_request_and_the_bot_own_replies_to_spot_recycling(harness, mocker):
     made = mocker.patch("llmbot.webtools.make_meme", new_callable=AsyncMock, return_value=(PNG_1PX, "Meme made"))
-    harness.llm.answer = "le linge de Simo est resté sur le bureau"
+    harness.llm.answer = "le linge de Lilo est resté sur le bureau"
     await harness.run(group_message(PAUL, "jarvis et le linge ?"))
     harness.llm.script = [
         {"name": "make_meme", "arguments": {
             "template": "drake", "subject": "les chauves",
-            "lines": ["le linge de Simo", "et hop"]}},
+            "lines": ["le linge de Lilo", "et hop"]}},
         "voilà",
     ]
     await harness.run(group_message(LEA, "jarvis fais un meme sur les chauves"))
     assert made.call_args.args[0] == "drake"
-    assert made.call_args.args[1] == ["le linge de Simo", "et hop"]
+    assert made.call_args.args[1] == ["le linge de Lilo", "et hop"]
     assert made.call_args.kwargs["subject"] == "les chauves"
     assert made.call_args.kwargs["request_text"] == "jarvis fais un meme sur les chauves"
-    assert made.call_args.kwargs["own_text"] == "le linge de Simo est resté sur le bureau"
+    assert made.call_args.kwargs["own_text"] == "le linge de Lilo est resté sur le bureau"
     assert harness.sent()[-1].base64_attachments
 
 
@@ -160,9 +160,9 @@ async def test_text_that_only_recycles_the_chat_after_a_meme_is_dropped(harness,
     mocker.patch("llmbot.webtools.make_meme", new_callable=AsyncMock, return_value=(PNG_1PX, "Meme made"))
     harness.llm.script = [
         {"name": "make_meme", "arguments": {"template": "drake", "subject": "les chauves"}},
-        "le dossier administratif du linge de Simo",
+        "le dossier administratif du linge de Lilo",
     ]
-    await harness.run(group_message(PAUL, "le linge de Simo est dans le dossier administratif"),
+    await harness.run(group_message(PAUL, "le linge de Lilo est dans le dossier administratif"),
                       group_message(LEA, "jarvis fais un meme sur les chauves"))
     assert harness.sent()[-1].message == ""  # the meme still goes out, without the off-subject line
 

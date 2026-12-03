@@ -9,7 +9,7 @@ from tests.conftest import LEA, PAUL, PNG_1PX, Harness, group_message
 RAW = """<tool_call>
 <function=search_messages>
 <parameter=query>
-Youssef gelano
+Victor gelano
 </parameter>
 <parameter=limit>
 15
@@ -21,7 +21,7 @@ Youssef gelano
 def test_xml_tool_call_is_parsed_with_typed_values():
     [call] = tool_calls_in_text(RAW)
     assert call["function"]["name"] == "search_messages"
-    assert call["function"]["arguments"] == '{"query": "Youssef gelano", "limit": 15}'
+    assert call["function"]["arguments"] == '{"query": "Victor gelano", "limit": 15}'
 
 
 def test_json_tool_call_and_markup_removal():
@@ -32,9 +32,9 @@ def test_json_tool_call_and_markup_removal():
 
 
 async def test_tool_call_written_as_text_still_runs(harness: Harness):
-    await harness.run(group_message(LEA, "Youssef gelano a dit un truc"))
+    await harness.run(group_message(LEA, "Victor gelano a dit un truc"))
     harness.llm.script = [RAW, "Il a dit un truc."]
-    await harness.run(group_message(PAUL, "jarvis qu'a dit youssef ?"))
+    await harness.run(group_message(PAUL, "jarvis qu'a dit victor ?"))
     assert harness.sent_texts()[-1] == "Il a dit un truc."
     tool_out = [m for m in harness.llm.chat_calls[-1]["messages"] if m["role"] == "tool"]
     assert tool_out and "gelano" in tool_out[0]["content"]
@@ -42,7 +42,7 @@ async def test_tool_call_written_as_text_still_runs(harness: Harness):
 
 async def test_markup_never_reaches_the_chat_when_rounds_run_out(harness: Harness):
     harness.llm.script = [{"name": "get_time", "arguments": {"tz": "Europe/Paris"}}] * MAX_ROUNDS + [RAW]
-    await harness.run(group_message(PAUL, "jarvis cherche youssef"))
+    await harness.run(group_message(PAUL, "jarvis cherche victor"))
     assert harness.sent_texts() == [NO_FINAL_ANSWER]
     last = harness.llm.chat_calls[-1]["messages"][-1]
     assert last["role"] == "user" and "No tool calls are left" in last["content"]
@@ -52,11 +52,11 @@ async def test_recycling_refusal_happens_once_per_reply(harness: Harness, mocker
     made = mocker.patch("llmbot.webtools.make_meme", new_callable=AsyncMock,
                         side_effect=[(None, "These words come from your own earlier replies, not from the request: x"),
                                      (PNG_1PX, "Meme made")])
-    harness.llm.answer = "Sam parle de gnose et d'Andromède"
+    harness.llm.answer = "Ben parle de gnose et d'Andromède"
     await harness.run(group_message(LEA, "jarvis la gnose ?"))
-    call = {"name": "make_meme", "arguments": {"template": "drake", "subject": "Sam", "lines": ["gnose", "Andromède"]}}
+    call = {"name": "make_meme", "arguments": {"template": "drake", "subject": "Ben", "lines": ["gnose", "Andromède"]}}
     harness.llm.script = [call, call, "voilà"]
-    await harness.run(group_message(PAUL, "jarvis fais un meme sur sam"))
+    await harness.run(group_message(PAUL, "jarvis fais un meme sur ben"))
     first, second = made.call_args_list
     assert first.kwargs["own_text"] and second.kwargs["own_text"] == ""
     assert harness.sent()[-1].base64_attachments

@@ -12,7 +12,7 @@ TZ = ZoneInfo("Europe/Paris")
 
 def settings(**overrides) -> Settings:
     base = {"signal_service": "s", "phone_number": "+33700000000", "openrouter_api_key": "k", "bot_name": "Mop",
-            "people": "OT = Tronji = Othman"}
+            "people": "OZ = Nino = Oscar"}
     return Settings(**{**base, **overrides})
 
 
@@ -23,9 +23,9 @@ def msg(ts, text, author="Karim", name=None, kind=KIND_TEXT):
 def setup(tmp_path):
     store = Store(tmp_path / "db.sqlite3")
     for i, (author, text) in enumerate([
-        ("OT", "patatedinne le retour mdr"), ("OT", "patatedinne encore 🤣🤣"), ("OT", "le mot de la fin"),
-        ("Sam Gel", "balle perdue wsh"), ("Sam Gel", "encore une balle perdue"), ("Sam Gel", "balle perdue ptdrrr"),
-        ("Sam Gel", "Mop tu fais quoi https://example.com/x"),
+        ("OZ", "patatedinne le retour mdr"), ("OZ", "patatedinne encore 🤣🤣"), ("OZ", "le mot de la fin"),
+        ("Ben Roc", "balle perdue wsh"), ("Ben Roc", "encore une balle perdue"), ("Ben Roc", "balle perdue ptdrrr"),
+        ("Ben Roc", "Mop tu fais quoi https://example.com/x"),
     ]):
         store.add(msg(1000 + i, text, author=author))
     store.add(msg(2000, "mdr patatedinne patatedinne", author="+33700000000", name="Mop", kind=KIND_BOT))
@@ -44,25 +44,25 @@ def run(agent, req, name, args):
 def test_member_stats_counts_real_words_per_member(tmp_path):
     agent, req = setup(tmp_path)
     out = run(agent, req, "member_stats", {})
-    ot = next(l for l in out.splitlines() if l.startswith("OT"))
-    sam = next(l for l in out.splitlines() if l.startswith("Sam Gel"))
-    assert "patatedinne (2)" in ot and "Laughs:" in ot and "mdr (1)" in ot and "🤣 (2)" in ot
-    assert "balle (3)" in sam and "perdue (3)" in sam and '"balle perdue" (3)' in sam and "ptdr (1)" in sam
-    assert "4 messages" in sam
+    oz = next(l for l in out.splitlines() if l.startswith("OZ"))
+    ben = next(l for l in out.splitlines() if l.startswith("Ben Roc"))
+    assert "patatedinne (2)" in oz and "Laughs:" in oz and "mdr (1)" in oz and "🤣 (2)" in oz
+    assert "balle (3)" in ben and "perdue (3)" in ben and '"balle perdue" (3)' in ben and "ptdr (1)" in ben
+    assert "4 messages" in ben
     assert "mop" not in out.lower().split("counted")[1].replace("mop les", "")  # the bot's name is no word
     assert "example" not in out and "https" not in out
 
 
 def test_member_stats_for_one_member_by_nickname(tmp_path):
     agent, req = setup(tmp_path)
-    out = run(agent, req, "member_stats", {"member": "tronji"})
-    assert "OT:" in out and "Sam Gel" not in out
+    out = run(agent, req, "member_stats", {"member": "nino"})
+    assert "OZ:" in out and "Ben Roc" not in out
     assert "No member" in run(agent, req, "member_stats", {"member": "Gérard"})
 
 
 def test_search_by_author_and_at_word_start(tmp_path):
     agent, req = setup(tmp_path)
-    out = run(agent, req, "search_messages", {"query": "", "author": "Sam"})
+    out = run(agent, req, "search_messages", {"query": "", "author": "Ben"})
     assert "balle perdue wsh" in out and "patatedinne" not in out
     # "ot" no longer finds "mot"
     assert run(agent, req, "search_messages", {"query": "ot"}) == "No message matches those words."
@@ -77,8 +77,8 @@ def test_words_and_laughs():
 def test_drop_tics():
     prev = ["mdr le balcon de merde", "wallah oui"]
     assert drop_tics("mdr ok version condensée", prev) == "ok version condensée"
-    assert drop_tics("Mehdiurge, sans conteste : 637 messages", prev) == "Mehdiurge, sans conteste : 637 messages"
-    assert drop_tics("Mehdiurge: Mehdiurge: simo (15)", prev) == "Mehdiurge: simo (15)"
+    assert drop_tics("Arthurge, sans conteste : 637 messages", prev) == "Arthurge, sans conteste : 637 messages"
+    assert drop_tics("Arthurge: Arthurge: lilo (15)", prev) == "Arthurge: lilo (15)"
     assert drop_tics("wsh c'est cher", prev) == "wsh c'est cher"   # not one of the last openers
     assert drop_tics("Bon appétit", prev + ["bon ok"]) == "Bon appétit"
     assert drop_tics("mdr", prev) == "mdr" and drop_tics("Mdr ?", prev) == "Mdr ?"   # never leaves no word
@@ -88,8 +88,8 @@ def test_drop_tics():
 
 def test_search_finds_a_name_written_in_one_word(tmp_path):
     agent, req = setup(tmp_path)
-    agent.store.add(msg(1500, "samgel il est où"))
-    assert "samgel il est où" in run(agent, req, "search_messages", {"query": "Sam Gel"})
+    agent.store.add(msg(1500, "benroc il est où"))
+    assert "benroc il est où" in run(agent, req, "search_messages", {"query": "Ben Roc"})
 
 
 def test_image_description_with_brackets_is_not_counted():

@@ -30,7 +30,7 @@ class LLM:
         return SimpleNamespace(text=self.text)
 
 
-def service(tmp_path, text="Mop v26.11.19 hotfix #19 : je parlais à Youssef, maintenant je parle à toi"):
+def service(tmp_path, text="Mop v26.11.19 hotfix #19 : je parlais à Victor, maintenant je parle à toi"):
     store = Store(tmp_path / "db.sqlite3")
     store.add(StoredMessage(GROUP, int(time.time() * 1000) - 5000, "+bot", "Mop", KIND_BOT, "salut"))
     store.add(StoredMessage("00000000-1111-4222-8333-444444444444", int(time.time() * 1000) - 4000, "+bot", "Mop", KIND_BOT, "privé"))
@@ -39,7 +39,7 @@ def service(tmp_path, text="Mop v26.11.19 hotfix #19 : je parlais à Youssef, ma
     return ChangelogService(store, s, LLM(text))
 
 
-ISSUE = {"number": 19, "title": "The bot answers somebody other than the author", "body": "t'es trop fort Youssef",
+ISSUE = {"number": 19, "title": "The bot answers somebody other than the author", "body": "t'es trop fort Victor",
          "closed_at": "2026-11-29T21:00:00Z", "closing_comment": "Fixed: checks.wrong_addressee"}
 
 
@@ -61,7 +61,7 @@ def test_a_closed_ticket_is_announced_in_the_groups_once(tmp_path, monkeypatch):
         return [ISSUE] if after < changelog._ts(ISSUE["closed_at"]) else []
     monkeypatch.setattr(changelog, "closed_since", fake)
     assert asyncio.run(svc.look(bot)) == 1
-    assert bot.sent == [(GROUP, "Mop v26.11.19 hotfix #19 : je parlais à Youssef, maintenant je parle à toi")]
+    assert bot.sent == [(GROUP, "Mop v26.11.19 hotfix #19 : je parlais à Victor, maintenant je parle à toi")]
     assert "Fixed: checks.wrong_addressee" in svc.llm.calls[0]["messages"][1]["content"]
     assert asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 1          # not twice
     assert svc.store.get(GROUP, 1001).kind == KIND_BOT                     # a reply to it reaches the bot

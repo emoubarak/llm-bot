@@ -419,23 +419,23 @@ async def test_make_meme_takes_a_template_named_by_its_own_name_and_its_line_rol
 async def test_make_meme_refuses_a_subject_taken_from_another_conversation():
     async with httpx.AsyncClient(transport=meme_transport()) as client:
         png, message = await webtools.make_meme(
-            "drake", ["le linge de Simo", "le nez de Doge"], client,
-            subject="le linge de Simo", request_text="Mop fais un meme sur les chauves")
+            "drake", ["le linge de Lilo", "le nez de Doge"], client,
+            subject="le linge de Lilo", request_text="Mop fais un meme sur les chauves")
     assert png is None and "subject must come from the request" in message
 
 
 async def test_make_meme_refuses_captions_that_recycle_its_own_last_jokes():
     async with httpx.AsyncClient(transport=meme_transport()) as client:
         png, message = await webtools.make_meme(
-            "drake", ["le linge de Simo", "le nez de Doge"], client,
+            "drake", ["le linge de Lilo", "le nez de Doge"], client,
             subject="les chauves", request_text="Mop fais un meme sur les chauves",
-            own_text="Simo est innocent, son linge aussi. Le nez de Doge a tranché.")
+            own_text="Lilo est innocent, son linge aussi. Le nez de Doge a tranché.")
     assert png is None and "come from your own earlier replies" in message
     async with httpx.AsyncClient(transport=meme_transport()) as client:
         png, message = await webtools.make_meme(
             "drake", ["les chauves au bureau", "et le crâne qui brille"], client,
             subject="les chauves", request_text="Mop fais un meme sur les chauves",
-            own_text="Simo est innocent, son linge aussi. Le nez de Doge a tranché.")
+            own_text="Lilo est innocent, son linge aussi. Le nez de Doge a tranché.")
     assert png == PNG_BYTES
 
 

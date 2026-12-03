@@ -12,26 +12,26 @@ def test_language():
 
 
 def test_wrong_addressee():
-    others = {"Youssef": {"Youssef"}, "Sam Gel": {"Sam Gel", "Simo", "Samgel"}}
-    me = {"Mehdiurge", "Mehdi"}
-    assert checks.wrong_addressee("sinon oui, Mop caca, t'es trop fort Youssef t'as dû me voir", me, others,
-                                  "Mop caca 💩") == "Youssef"
+    others = {"Victor": {"Victor"}, "Ben Roc": {"Ben Roc", "Lilo", "Benroc"}}
+    me = {"Arthurge", "Arthur"}
+    assert checks.wrong_addressee("sinon oui, Mop caca, t'es trop fort Victor t'as dû me voir", me, others,
+                                  "Mop caca 💩") == "Victor"
     # speaking about someone is fine
-    assert checks.wrong_addressee("tu te retrouves dans le caca de Youssef avec le chef de loge", me, others, "x") is None
-    assert checks.wrong_addressee("Tu voulais dire quoi, que Sam Gel a enfin trouvé", me, others, "x") is None
+    assert checks.wrong_addressee("tu te retrouves dans le caca de Victor avec le chef de loge", me, others, "x") is None
+    assert checks.wrong_addressee("Tu voulais dire quoi, que Ben Roc a enfin trouvé", me, others, "x") is None
     assert checks.wrong_addressee("Younes, lui, il regarde", me, others, "x") is None
-    assert checks.wrong_addressee("Youssef, t'es le pire", me, others, "Mop roast tout le monde") is None
+    assert checks.wrong_addressee("Victor, t'es le pire", me, others, "Mop roast tout le monde") is None
     # the request names them: talking to them is what was asked
-    assert checks.wrong_addressee("Simo t'es grillé", me, others, "Mop dis à Simo qu'il est grillé") is None
+    assert checks.wrong_addressee("Lilo t'es grillé", me, others, "Mop dis à Lilo qu'il est grillé") is None
 
 
 def test_recycled_skips_names_fillers_and_what_is_asked():
-    own = ["mdr le caca de Youssef c'est le seul endroit", "Wsh Sam Gel, première règle"]
-    names = {"Youssef", "Sam Gel"}
-    assert checks.recycled("le compas, c'est le caca de Youssef en version loge", own, "Mop le t-shirt franc-maçon",
-                           names) == ["caca youssef"]
-    assert checks.recycled("Wsh Sam Gel, le climat", own, "Mop le climat", names) == []      # a name and a filler
-    assert checks.recycled("le caca de Youssef encore", own, "Mop parle du caca de Youssef", names) == []  # asked
+    own = ["mdr le caca de Victor c'est le seul endroit", "Wsh Ben Roc, première règle"]
+    names = {"Victor", "Ben Roc"}
+    assert checks.recycled("le compas, c'est le caca de Victor en version loge", own, "Mop le t-shirt franc-maçon",
+                           names) == ["caca victor"]
+    assert checks.recycled("Wsh Ben Roc, le climat", own, "Mop le climat", names) == []      # a name and a filler
+    assert checks.recycled("le caca de Victor encore", own, "Mop parle du caca de Victor", names) == []  # asked
 
 
 def test_length_rules():
@@ -41,7 +41,7 @@ def test_length_rules():
     assert checks.limit_request("Mop tu peux faire des longues réponses") == (0, True)
     assert checks.limit_request("Mop raconte une blague") == (None, False)
     assert checks.limit_request("Mop 10 blagues, une ligne max chacune") == (None, False)
-    assert checks.limit_request("Mop c'est bien une phrase de Youssef ça ?") == (None, False)
+    assert checks.limit_request("Mop c'est bien une phrase de Victor ça ?") == (None, False)
     assert checks.limit_request("Mop dis moi en une phrase pourquoi tu dis toujours ça") == (1, False)
     assert checks.limit_request("Mop oublie la limite") == (0, True)
     assert checks.limit_request("Mop réponse courte") == (None, False)
@@ -49,7 +49,7 @@ def test_length_rules():
     assert checks.cut_to_sentences("- a\n- b\n- c", 2) == "- a\n- b"
     assert checks.cut_to_sentences("Lis lemonde.fr/x. Le BTC vaut 97.500, soit +3.2 %. Fin.", 2) == \
         "Lis lemonde.fr/x. Le BTC vaut 97.500, soit +3.2 %."
-    assert checks.cut_to_sentences("1. Youssef\n2. Sam\n3. OT", 2) == "1. Youssef\n2. Sam"
+    assert checks.cut_to_sentences("1. Victor\n2. Ben\n3. OZ", 2) == "1. Victor\n2. Ben"
 
 
 # ── in the bot ───────────────────────────────────────────────────────────────

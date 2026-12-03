@@ -93,9 +93,9 @@ def test_the_clear_itself_stays_visible():
     """The /clear message is the new floor: the model still sees it and what follows."""
     store = Store(":memory:")
     agent = _agent(store)
-    req = AgentRequest(chat_id="chat", chat_name=None, user_id="idMehdi",
-                       thread=[msg(5000, "Mehdi", "Mop how are you?")],
-                       window=[msg(4000, "Mehdi", "/clear"), msg(4500, "Paul", "before/after")],
+    req = AgentRequest(chat_id="chat", chat_name=None, user_id="idArthur",
+                       thread=[msg(5000, "Arthur", "Mop how are you?")],
+                       window=[msg(4000, "Arthur", "/clear"), msg(4500, "Paul", "before/after")],
                        quoted=None, images_remaining=0, context_start=4000)
 
     flat = "\n".join(str(m["content"]) for m in agent._build_messages(req, {}))
@@ -171,7 +171,7 @@ def owner_harness(mocker, tmp_path):
 
 async def test_owner_clears_the_context_in_the_group(owner_harness: Harness):
     harness = owner_harness
-    owner = (OWNER, "owner-uuid", "Mehdi")
+    owner = (OWNER, "owner-uuid", "Arthur")
     await harness.run(group_message(PAUL, "talking politics"), group_message(owner, "/clear"))
 
     sent = harness.sent_texts()
@@ -191,7 +191,7 @@ async def test_another_person_cannot_clear_the_context(owner_harness: Harness):
 
 async def test_clear_must_be_the_whole_command(owner_harness: Harness):
     harness = owner_harness
-    owner = (OWNER, "owner-uuid", "Mehdi")
+    owner = (OWNER, "owner-uuid", "Arthur")
     await harness.run(group_message(owner, "/clearance work starts tomorrow"))
 
     assert harness.store.context_start(CHAT_ID) is None
@@ -199,7 +199,7 @@ async def test_clear_must_be_the_whole_command(owner_harness: Harness):
 
 async def test_clear_without_an_owner_configured_does_nothing(harness: Harness):
     # the default harness has no OWNER_NUMBER
-    owner = (OWNER, "owner-uuid", "Mehdi")
+    owner = (OWNER, "owner-uuid", "Arthur")
     await harness.run(group_message(owner, "/clear"))
 
     assert harness.store.context_start(CHAT_ID) is None
@@ -207,13 +207,13 @@ async def test_clear_without_an_owner_configured_does_nothing(harness: Harness):
 
 @pytest.mark.parametrize("spelling", ["/clear", "!clear", "/clear!", "/Clear", "  /clear  "])
 async def test_clear_accepts_the_usual_spellings(owner_harness: Harness, spelling: str):
-    owner = (OWNER, "owner-uuid", "Mehdi")
+    owner = (OWNER, "owner-uuid", "Arthur")
     await owner_harness.run(group_message(owner, spelling))
     assert owner_harness.store.context_start(CHAT_ID) is not None, spelling
 
 
 @pytest.mark.parametrize("text", ["/clearance work", "/clearer the table", "/clearing"])
 async def test_clear_rejects_words_that_only_start_with_it(owner_harness: Harness, text: str):
-    owner = (OWNER, "owner-uuid", "Mehdi")
+    owner = (OWNER, "owner-uuid", "Arthur")
     await owner_harness.run(group_message(owner, text))
     assert owner_harness.store.context_start(CHAT_ID) is None, text

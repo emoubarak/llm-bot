@@ -1,5 +1,5 @@
 """Satirical changelog: when a ticket of the bot's repository is closed as done, the bot announces the fix in its
-groups, as a shitpost patch note in its own voice (Mehdi, 2026-11-29: "à chaque fois qu'un ticket est fixé le bot
+groups, as a shitpost patch note in its own voice (owner, 2026-11-29: "à chaque fois qu'un ticket est fixé le bot
 doit envoyer un message drôle pour expliquer ce qui a été fixé, en mode changelog satirique shitpost").
 
 Reads the public GitHub API (no key: 60 calls an hour, one every POLL_SECONDS here). The first look only sets the
