@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from llmbot import checks, meaning, prompts, reminders, runtime_config, stats, webtools
+from llmbot import checks, faces, meaning, prompts, reminders, runtime_config, stats, webtools
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.context import fmt_time, format_message
@@ -335,7 +335,33 @@ GENERATE_IMAGE_TOOL = {"type": "function", "function": {
                          "description": "Format. 'auto' when starting from a reference image."},
         "reference_images": {"type": "array", "items": {"type": "string"},
                              "description": "Image identifiers from the conversation (img1, img2…) to use as references."},
+        "people": {"type": "array", "items": {"type": "string"},
+                   "description": "Names of people whose saved photo is used as the reference for their face "
+                                  "(listed under People with a photo)."},
+        "top_text": {"type": "string", "description": "Meme caption written at the top of the image, short."},
+        "bottom_text": {"type": "string", "description": "Meme caption written at the bottom of the image, short."},
     }, "required": ["prompt"]},
+}}
+REMEMBER_FACE_TOOL = {"type": "function", "function": {
+    "name": "remember_face",
+    "description": "Saves the photo of a person, used later as the reference for their face in generate_image "
+                   "(people=[name]). Only when the owner gives a photo and says who it is (\"c'est Karim\"). "
+                   "One photo per person: a new one replaces the old one. forget=true drops it.",
+    "parameters": {"type": "object", "properties": {
+        "person": {"type": "string", "description": "Who is on the photo: their name or nickname."},
+        "image": {"type": "string", "description": "The photo's identifier in the conversation (img1, img2…)."},
+        "forget": {"type": "boolean", "description": "True to delete the saved photo of this person."},
+    }, "required": ["person"]},
+}}
+SEND_TO_GROUP_TOOL = {"type": "function", "function": {
+    "name": "send_to_group",
+    "description": "Posts this reply's image (and an optional message) in one of the owner's groups instead of "
+                   "here, so the group discovers it there. Your own reply stays in this private chat.",
+    "parameters": {"type": "object", "properties": {
+        "group": {"type": "string", "description": "The group's name. Empty: the group of the people in the "
+                                                   "image when there is only one."},
+        "message": {"type": "string", "description": "Optional text posted with the image in the group."},
+    }},
 }}
 GET_SPEND_TOOL = {"type": "function", "function": {
     "name": "get_spend",
@@ -355,8 +381,9 @@ WEB_TOOL_HINTS = [
 ]
 
 
-def tools_for(settings: Settings) -> list[dict]:
-    """The tools the model is offered, given what this bot can actually do."""
+def tools_for(settings: Settings, req: "AgentRequest | None" = None) -> list[dict]:
+    """The tools the model is offered, given what this bot can actually do. The owner's tools (photos of people,
+    posting in a group from private) only in a request of the owner."""
     tools = [GET_HISTORY_TOOL]
     if settings.tool_enabled("search_messages"):
         tools.append(SEARCH_MESSAGES_TOOL)
@@ -378,6 +405,11 @@ def tools_for(settings: Settings) -> list[dict]:
         tools.append(webtools.SEND_GIF_TOOL)
     if settings.memes_enabled:
         tools.append(webtools.MAKE_MEME_TOOL)
+    owner = bool(getattr(req, "owner", False))
+    if settings.images_enabled and owner and settings.tool_enabled("remember_face"):
+        tools.append(REMEMBER_FACE_TOOL)
+    if owner and getattr(req, "private", False) and getattr(req, "groups", None) and settings.tool_enabled("send_to_group"):
+        tools.append(SEND_TO_GROUP_TOOL)
     return tools
 
 
@@ -392,6 +424,10 @@ class AgentResult:
     chat_cost: float = 0.0
     chat_model: str = ""
     silent: bool = False
+    people: list[str] = field(default_factory=list)  # whose photo went into an image of this reply
+    send_to: str | None = None   # a group to post this reply's images in, instead of here (send_to_group)
+    send_to_name: str = ""
+    group_text: str = ""
 
 
 @dataclass
@@ -408,6 +444,9 @@ class AgentRequest:
     context_start: int | None = None
     # Called each time the model has answered a call (the handler's "model is loading" notice stops there)
     on_model_reply: Callable[[], None] | None = None
+    owner: bool = False      # written by OWNER_NUMBER
+    private: bool = False    # a private chat, not a group
+    groups: dict[str, str] = field(default_factory=dict)  # the owner's groups the bot is in: name -> chat id
 
 
 class Agent:
@@ -440,6 +479,21 @@ class Agent:
                 "- create an image with generate_image, or edit/combine conversation images by passing "
                 "their identifiers (img1, img2…) as references: a single generation per request unless "
                 "several are explicitly asked for;")
+        if s.images_enabled:
+            with_photo = self._faces_note() if self.store else ""
+            if with_photo:
+                can.append(f"- People with a photo: {with_photo}. An image or a meme of one of them: generate_image "
+                           "with people=[their names], so their saved photo gives their face, a prompt describing "
+                           "the scene, and for a meme the caption in top_text and bottom_text (drawn by code, so "
+                           "never write it in the prompt). make_meme cannot show their face;")
+            if getattr(req, "owner", False) and s.tool_enabled("remember_face"):
+                can.append("- remember_face when the owner sends a photo of someone and says who it is (\"c'est "
+                           "Karim\", \"voilà Lea\"), forget=true when asked to drop it; then confirm in a few words;")
+        if SEND_TO_GROUP_TOOL in tools_for(s, req):
+            can.append("- send_to_group: here in private, an image or a meme the owner asks about people of a group "
+                       "goes to that group, to keep the surprise: generate it, then call send_to_group, unless the "
+                       "owner asks to see it here first. Also when the owner says to post something in a group. "
+                       "Your reply here: a few words saying where it went;")
         if s.transcription_enabled:
             can.append("- voice notes are already transcribed (🎤 lines): if asked what a voice note says, quote it;")
         else:
@@ -644,6 +698,65 @@ class Agent:
                     "nothing to do with this request: answer only what is asked, with new words")
         return None
 
+    def _everyone(self) -> dict[str, list[str]]:
+        """Every person the bot saw write, in any chat, with their display names (latest first) and their line of
+        the who-is-who note: in private, the owner talks about the people of his groups."""
+        out = {a: list(n) for a, n in self.store.names_by_author_everywhere().items()
+               if a != self.settings.phone_number and n and n[0] != self.settings.bot_name}
+        for line in (self.settings.people or "").splitlines():
+            parts = [re.sub(r"\s*\(.*\)\s*$", "", p).strip() for p in line.split("=") if p.strip()]
+            folded = {stats._fold(p) for p in parts}
+            for names in out.values():
+                if folded & {stats._fold(n) for n in names}:
+                    names.extend(p for p in parts if p not in names)
+        return out
+
+    def _person(self, name: str) -> tuple[str, str]:
+        """(key, name) of the person a name designates: a member's author id when exactly one person has that
+        name (or a name starting with it), else "name:<name>" for someone the bot never saw write."""
+        want = stats._fold(" ".join(str(name).split()))
+        known = {a: {stats._fold(n) for n in names} for a, names in self._everyone().items()}
+        for match in ([a for a, k in known.items() if want in k],
+                      [a for a, k in known.items() if len(want) >= 3 and any(n.startswith(want) for n in k)]):
+            if len(match) == 1:
+                return match[0], self._everyone()[match[0]][0]
+            if match:
+                break
+        for key, row in self.store.faces().items():  # someone saved by name only
+            if stats._fold(row["name"]) == want:
+                return key, row["name"]
+        return "name:" + want, " ".join(str(name).split())
+
+    def _group(self, req: AgentRequest, name: str, people: list[str]) -> tuple[str, str] | str:
+        """(chat id, group name) for send_to_group, or what to tell the model. Empty name: the only group, or the
+        only group where the people of the image write."""
+        groups = req.groups
+        if not groups:
+            return "The bot is in no group it can post in."
+        if name:
+            want = stats._fold(name).removeprefix("groupe ").removeprefix("group ").strip()
+            for match in ([g for g in groups if stats._fold(g) == want],
+                          [g for g in groups if want and want in stats._fold(g)]):
+                if len(match) == 1:
+                    return groups[match[0]], match[0]
+            return f"No group called {name}. Groups: {', '.join(groups)}. Call again with one of them."
+        if len(groups) == 1:
+            name = next(iter(groups))
+            return groups[name], name
+        chats: set[str] | None = None
+        for person in people:
+            key, _ = self._person(person)
+            where = self.store.chats_of(key) & set(groups.values())
+            chats = where if chats is None else chats & where
+        if chats and len(chats) == 1:
+            chat = next(iter(chats))
+            return chat, next(g for g, c in groups.items() if c == chat)
+        return "Which group? Ask the owner: " + ", ".join(groups) + "."
+
+    def _faces_note(self) -> str:
+        rows = self.store.faces().values() if self.store else []
+        return ", ".join(r["name"] for r in rows)
+
     def _member_list(self, chat_id: str) -> str:
         return ", ".join(n[0] for n in self._member_names(chat_id).values()) or "none known"
 
@@ -693,7 +806,10 @@ class Agent:
         """The members of the chat with the display names each one had, and the owner's note of nicknames: people
         call each other by first names and nicknames ("OZ", "Nino", "Oscar" are one person) (2026-11-24)."""
         members = []
-        for names in (self._member_names(req.chat_id) if self.store else {}).values():
+        owner_private = getattr(req, "owner", False) and getattr(req, "private", False)
+        people = (self._everyone() if owner_private else self._member_names(req.chat_id)) \
+            if self.store else {}
+        for names in people.values():
             members.append(names[0] + (f" (earlier display names: {', '.join(names[1:])})" if names[1:] else ""))
         note = (self.settings.people or "").strip()
         if not members and not note:
@@ -705,7 +821,8 @@ class Agent:
               "ask who it is, never say you do not know them, never point out they are not a member. When a " \
               "message tells another name of a member (\"Nino c'est OZ\"), call remember_who."
         if members:
-            out += "\nMembers here: " + "; ".join(members) + "."
+            out += ("\nPeople of the owner's groups (the owner is writing to you in private): " if owner_private
+                    else "\nMembers here: ") + "; ".join(members) + "."
         if note:
             out += "\nOther names:\n" + note
         return out
@@ -850,6 +967,29 @@ class Agent:
                     unknown.append(str(key))
             if unknown:
                 return f"Unknown images: {', '.join(unknown)}. Valid identifiers: {', '.join(images) or 'none'}."
+            wanted = args.get("people") or []
+            if isinstance(wanted, str):
+                wanted = [wanted]
+            saved = self.store.faces() if wanted else {}
+            who: list[str] = []
+            missing = []
+            for name_ in wanted:
+                key, display = self._person(str(name_))
+                row = saved.get(key)
+                loaded = (await load_image(Path(row["path"]).read_bytes(), row["content_type"])
+                          if row and Path(row["path"]).exists() else None)
+                if loaded is None:
+                    missing.append(str(name_))
+                elif display not in who:
+                    refs.insert(len(who), loaded)
+                    who.append(display)
+            if missing:
+                return (f"No photo saved for {', '.join(missing)}. People with a photo: "
+                        f"{self._faces_note() or 'none'}. Describe them in the prompt instead, or say the owner can "
+                        "send their photo.")
+            if who:
+                prompt = (" ".join(f"Reference image {i + 1} is {n}: same face, recognisable." for i, n in enumerate(who))
+                          + " " + prompt)
             ratio = str(args.get("aspect_ratio") or ("auto" if refs else "1:1"))
             if ratio not in ASPECT_RATIOS:
                 ratio = "auto" if refs else "1:1"
@@ -858,9 +998,53 @@ class Agent:
                                                     aspect_ratio=ratio, references=refs[:8] or None)
             except OpenRouterError as e:
                 return f"Generation failed: {e}"
-            result.images.append(await load_signal_image(out.data, out.media_type))
+            top = str(args.get("top_text") or "").strip()[:faces.CAPTION_CHARS]
+            bottom = str(args.get("bottom_text") or "").strip()[:faces.CAPTION_CHARS]
+            image = (await faces.add_caption(out.data, top, bottom)) if top or bottom else None
+            result.images.append(image or await load_signal_image(out.data, out.media_type))
             result.image_costs.append((out.model, out.cost))
+            result.people.extend(n for n in who if n not in result.people)
+            if (top or bottom) and image is None:
+                return "Image generated, but the caption could not be drawn on it. Put the caption in your reply."
             return "Image generated, it will be sent with your reply. Now reply with a short caption."
+
+        if name == "remember_face":
+            if not req.owner:
+                return "Refused: only the owner saves photos of people."
+            person = " ".join(str(args.get("person") or "").split())
+            if not person:
+                return "Say who is on the photo."
+            key, display = self._person(person)
+            if args.get("forget"):
+                path = self.store.delete_face(key)
+                if path is None:
+                    return f"No photo of {display} was saved."
+                Path(path).unlink(missing_ok=True)
+                return f"Photo of {display} deleted."
+            ident = str(args.get("image") or "").strip()
+            if not ident and len(images) == 1:
+                ident = next(iter(images))
+            img = images.get(ident)
+            if not img or not Path(img["path"]).exists():
+                return (f"Which photo? Identifiers: {', '.join(images)}." if images else
+                        "No photo in this conversation: ask the owner to send it with the name.")
+            path = faces.save_face(self.settings.data_dir, key, Path(img["path"]).read_bytes(), img["content_type"])
+            self.store.set_face(key, display, str(path), img["content_type"])
+            logger.info("face saved for %s", display)
+            return (f"Saved: {ident} is now the photo of {display}, used when generate_image gets people=[\"{display}\"]. "
+                    "Confirm it in a few words.")
+
+        if name == "send_to_group":
+            if not (req.owner and req.private):
+                return "Refused: only the owner, in private, posts in a group through you."
+            group = " ".join(str(args.get("group") or "").split())
+            target = self._group(req, group, result.people)
+            if isinstance(target, str):
+                return target
+            result.send_to, result.send_to_name = target
+            result.group_text = str(args.get("message") or "").strip()[:500]
+            return (f"It will be posted in the group \"{result.send_to_name}\" with this reply's image, not here. "
+                    "Your reply is for the owner only: a few words saying it went there.")
 
         if name == "send_gif":
             if not self.settings.gifs_enabled:
@@ -989,7 +1173,8 @@ class Agent:
                              for r in waiting)
 
         if name == "remember_who":
-            return self._remember_who(args.get("names"), args.get("about"), chat_id=req.chat_id)
+            everywhere = req.owner and req.private
+            return self._remember_who(args.get("names"), args.get("about"), chat_id=None if everywhere else req.chat_id)
 
         if name == "get_spend":
             now = datetime.now(self.tz)
@@ -1046,7 +1231,7 @@ class Agent:
                                                        f"{sentence_limit} sentences: keep to it.)")
         await self._load_images(messages)
         result = AgentResult(text="", chat_model=chat_model)
-        tools = tools_for(self.settings)
+        tools = tools_for(self.settings, req)
         offered: list[dict] | None = tools
         recent = [m.text for m in (req.window + req.thread)[-8:] if not self._own(m) and m.text.strip()]
         names = tuple({m.author_name for m in (*req.window, *req.thread) if not self._own(m)})

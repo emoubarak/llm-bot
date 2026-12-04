@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.28",
     "python-dotenv>=1.1",
     "ddgs>=9",
+    "pillow>=13.0.0",
 ]
 
 [dependency-groups]

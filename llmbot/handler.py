@@ -573,6 +573,46 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         self.store.add(bot_msg)
         return bot_msg
 
+    def _owner_groups(self, c: DataMessageContext) -> dict[str, str]:
+        """The groups the bot is in and listens to, by name: where the owner may post from private."""
+        wanted = set(self.settings.allowed_groups or [])
+        out = {}
+        for group in c.bot.groups:
+            if group.name and (not wanted or {group.id, group.internal_id, group.name} & wanted):
+                out[group.name] = group.internal_id
+        return out
+
+    async def _post_in_group(self, c: DataMessageContext, result) -> bool:
+        """send_to_group: the reply's images (and the owner's message) posted in the group, stored there as the
+        bot's message so a reply to it reaches the bot."""
+        files = list(result.images)
+        if not files and not result.group_text:
+            return False
+        send = SendMessage(text=result.group_text)
+        if files:
+            send.base64_attachments = [data_url(*f) for f in files]
+        try:
+            sent = await c.bot.messages.send(send, result.send_to)
+        except Exception:
+            logger.exception("post in group failed")
+            return False
+        timestamp = getattr(sent, "timestamp", None)
+        if isinstance(sent, list) and sent:
+            timestamp = getattr(sent[0], "timestamp", None)
+        if timestamp:
+            stored = []
+            for i, (data, media_type) in enumerate(files):
+                path = save_attachment(self.settings.data_dir, result.send_to, int(timestamp), i, media_type,
+                                       data_url(data, media_type).split(",", 1)[1])
+                stored.append({"path": str(path), "content_type": media_type})
+            self.store.add(StoredMessage(
+                chat_id=result.send_to, ts=int(timestamp), author_id=self.settings.phone_number,
+                author_name=self.settings.bot_name, kind=KIND_IMAGE if files else KIND_BOT,
+                text=(f"[generated image] {result.group_text}" if files else result.group_text).strip(),
+                attachments=stored))
+        logger.info("posted in group %s from the owner's private chat", result.send_to_name)
+        return True
+
     def _usage(self, c: DataMessageContext, kind: str, model: str, cost: float) -> int:
         msg = c.message
         return self.store.add_usage(self._chat_id(c), msg.source_uuid or msg.source_number or "?", kind, model, cost)
@@ -652,7 +692,10 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             images_remaining=max(0, self.settings.images_per_day - images_used) if self.settings.images_per_day > 0 else 99,
             # after a /clear the model must not see, or reach back to, what was said before
             context_start=self.store.context_start(rec.chat_id),
+            owner=self._is_owner(c), private=c.message.is_private(),
         )
+        if req.owner and req.private:
+            req.groups = self._owner_groups(c)
         await c.start_typing()
         # a local model can take minutes to load or to get its turn: tell the group once, not after the deadline
         notice = asyncio.create_task(self._loading_notice(c)) if self.settings.local_chat and not queued else None
@@ -678,6 +721,12 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         if result.silent:
             logger.info("[%s] stays silent: name only mentioned in passing", rec.chat_id[:12])
             return
+        if result.send_to:
+            posted = await self._post_in_group(c, result)
+            if posted:
+                await self._say(c, rec, result.text or f"✅ {result.send_to_name}")
+                return
+            result.text = (f"(could not post it in {result.send_to_name}) " + result.text).strip()
         if result.images:
             label = "gif" if all(t == "image/gif" for _, t in result.images) else "generated image"
             await self._say(c, rec, result.text, attachments=result.images, kind=KIND_IMAGE,

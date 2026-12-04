@@ -66,6 +66,16 @@ CREATE TABLE IF NOT EXISTS embeddings (
     PRIMARY KEY (chat_id, ts, author_id, model)
 );
 
+-- one reference photo per person (owner, 2026-12-04): person = a member's author id, or "name:<name>" for
+-- someone the bot never saw write
+CREATE TABLE IF NOT EXISTS faces (
+    person        TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    path          TEXT NOT NULL,
+    content_type  TEXT NOT NULL,
+    ts            INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -265,6 +275,37 @@ class Store:
                 "GROUP BY author_id, author_name ORDER BY last DESC", (chat_id,)):
             out.setdefault(row["author_id"], []).append(row["author_name"])
         return out
+
+    def names_by_author_everywhere(self) -> dict[str, list[str]]:
+        """Every display name each author had, in every chat, the latest first."""
+        out: dict[str, list[str]] = {}
+        for row in self._db.execute(
+                "SELECT author_id, author_name, MAX(ts) AS last FROM messages WHERE kind != 'bot' "
+                "GROUP BY author_id, author_name ORDER BY last DESC"):
+            if row["author_name"] not in out.setdefault(row["author_id"], []):
+                out[row["author_id"]].append(row["author_name"])
+        return out
+
+    def chats_of(self, author_id: str) -> set[str]:
+        """The chats where this author wrote."""
+        return {r["chat_id"] for r in self._db.execute(
+            "SELECT DISTINCT chat_id FROM messages WHERE author_id=?", (author_id,))}
+
+    def set_face(self, person: str, name: str, path: str, content_type: str) -> None:
+        self._db.execute("INSERT OR REPLACE INTO faces (person, name, path, content_type, ts) VALUES (?,?,?,?,?)",
+                         (person, name, path, content_type, int(time.time() * 1000)))
+        self._db.commit()
+
+    def faces(self) -> dict[str, sqlite3.Row]:
+        return {r["person"]: r for r in self._db.execute("SELECT * FROM faces ORDER BY name")}
+
+    def delete_face(self, person: str) -> str | None:
+        row = self._db.execute("SELECT path FROM faces WHERE person=?", (person,)).fetchone()
+        if row is None:
+            return None
+        self._db.execute("DELETE FROM faces WHERE person=?", (person,))
+        self._db.commit()
+        return row["path"]
 
     def prune(self, keep_per_chat: int = 2000) -> None:
         chats = [r["chat_id"] for r in self._db.execute("SELECT DISTINCT chat_id FROM messages")]

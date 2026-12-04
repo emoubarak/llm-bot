@@ -27,7 +27,12 @@ import httpx
 
 from llmbot import runtime_config as rc
 from llmbot import webtools
+from types import SimpleNamespace
+
 from llmbot.agent import tools_for
+
+# what the owner is offered in private, to tell which switched-on tool is really offered
+OWNER_IN_PRIVATE = SimpleNamespace(owner=True, private=True, groups={"any": "any"})
 from llmbot.config import LiveSettings, Settings
 from llmbot.openrouter import BASE_URL, OpenRouter
 from llmbot.store import Store
@@ -68,6 +73,8 @@ TOOL_INFO = {
     "member_stats": ("Count who says what", "Counts each member's messages, most used words, expressions and laughs, so the bot never guesses them.", "Conversation"),
     "remind": ("Reminders", "Schedules a message in the group at a given time (\u201cremind us at 8 pm\u201d). Reminders survive a restart.", "Conversation"),
     "remember_who": ("Remember who is who", "When someone says who somebody is (\u201cOT is Oscar\u201d), adds it to the People list of the Behavior page.", "Conversation"),
+    "remember_face": ("Photos of people", "The owner sends a photo and says who it is: the bot keeps it and uses it for that person's face in images and memes. The photos go to the image model like any edited photo.", "Images"),
+    "send_to_group": ("Post in a group from private", "The owner asks in private for a meme or an image about people of a group: the bot posts it in that group and answers in private, so the group does not see it coming.", "Images"),
     "get_spend": ("Bot cost", "Says how much the bot has cost today and over 30 days.", "Utilities"),
 }
 ALWAYS_ON = ("get_history", "Reread the history", "Finds what was said earlier in the group.", "Utilities")
@@ -233,7 +240,7 @@ class AdminService:
         }
 
     def _tools(self, s: Settings) -> list[dict]:
-        offered = {t["function"]["name"] for t in tools_for(s)}
+        offered = {t["function"]["name"] for t in tools_for(s, OWNER_IN_PRIVATE)}
         out = [{"name": ALWAYS_ON[0], "label": ALWAYS_ON[1], "help": ALWAYS_ON[2], "group": ALWAYS_ON[3],
                 "enabled": True, "locked": True, "reason": ""}]
         for name in rc.TOOL_SWITCHES:

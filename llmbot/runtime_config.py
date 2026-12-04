@@ -20,7 +20,8 @@ UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 
 # Every tool the page can switch off, as the model sees its name.
 TOOL_SWITCHES = ["generate_image", "send_gif", "make_meme", "get_spend", "web_search", "read_page", "get_weather", "get_time",
-                 "calculate", "pick_random", "search_messages", "member_stats", "rank_members", "remind", "remember_who"]
+                 "calculate", "pick_random", "search_messages", "member_stats", "rank_members", "remind", "remember_who",
+                 "remember_face", "send_to_group"]
 
 
 @dataclass(frozen=True)
