@@ -106,6 +106,7 @@ def main() -> None:
         else (settings.allowed_numbers or True),
         groups=settings.allowed_groups or True,
     )
+    bot.register(handler.pause)  # pauses the answers while the GPU serves something other than a model
     bot.register(ReminderService(store, settings))  # posts the reminders that come due, also after a restart
     bot.register(ChangelogService(store, live, llm))  # announces the bot's fixed tickets, as a satirical patch note
     bot.register(DeployService(store, live, llm))  # tells the groups that follow a project what each deploy changed

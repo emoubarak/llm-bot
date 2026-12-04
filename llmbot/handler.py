@@ -18,6 +18,7 @@ from llmbot import prompts, syncflag
 from llmbot.agent import Agent, AgentRequest
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
+from llmbot.gpu_pause import GpuPause
 from llmbot.media import audio_for_model, foreign_script, is_audio, is_image, load_image, mp3_pieces, save_attachment
 from llmbot.openrouter import BAND_ANSWER, BAND_BACKGROUND, OpenRouter, OpenRouterError, data_url, next_order, turn_priority
 from llmbot.runtime_config import UUID_RE
@@ -96,6 +97,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         # and the replaced ones go to the model with it so nothing they asked is lost
         self._waiting: dict[tuple[str, str], tuple[str, int]] = {}
         self._replaced: dict[tuple[str, str], list[StoredMessage]] = defaultdict(list)
+        self.pause = GpuPause(settings)  # registered by bot.py: it polls the GPU
 
     def _compile_names(self) -> re.Pattern:
         names = [self.settings.bot_name, *self.settings.bot_aliases]
@@ -142,7 +144,18 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             logger.info("[%s] late by %d min: stored, not answered", rec.chat_id[:12], late // 60_000)
             return
         if self._addressed_to_bot(c, rec):
-            self._spawn(self._converse(c, rec))
+            if self.pause.paused and self.pause.enabled:
+                self._spawn(self._say_paused(c, rec))
+            else:
+                self._spawn(self._converse(c, rec))
+
+    async def _say_paused(self, c: DataMessageContext, rec: StoredMessage) -> None:
+        """The GPU serves something other than a model: no model call, the pause message (not stored: not an answer)."""
+        self.pause.told.add(rec.chat_id)
+        try:
+            await c.reply(SendMessage(text=message(self.settings, "msg_gpu_pause")))
+        except Exception:
+            logger.exception("pause message failed")
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

@@ -61,6 +61,8 @@ FIELDS: dict[str, Field] = {f.key: f for f in [
     Field("context_messages", "int", minimum=1, maximum=200),
     Field("max_output_tokens", "int", minimum=50, maximum=8000),
     Field("describe_images", "bool"),
+    Field("gpu_pause", "bool"),
+    Field("gpu_busy_url", "url"),
     Field("attachment_retention_days", "int", live=False, minimum=1, maximum=3650),
     Field("personality", "longtext", allow_empty=False),
     Field("people", "longtext"),

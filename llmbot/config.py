@@ -31,6 +31,8 @@ MESSAGE_DEFAULTS = {
     "msg_which_group": "Which group should I post it in? {groups}",
     "msg_group_post_failed": "(could not post it in {group})",
     "msg_who_is": "Who is {name}? Tell me (a nickname of someone), or add their photo on the People page.",
+    "msg_gpu_pause": "Je suis en pause clope, j'arrive",
+    "msg_gpu_back": "Ah ça fait du bien par ou ça passe",
 }
 MESSAGE_PLACEHOLDERS = {
     "msg_which_group": ("groups",), "msg_who_is": ("name",), "msg_group_post_failed": ("group",),
@@ -139,6 +141,11 @@ class Settings:
     deploy_feeds: str = ""
     github_token: str = ""
 
+    # Pause while the GPU serves something other than a model (llmbot/gpu_pause.py): the address that says so
+    # ({"busy": true|false}); empty = never paused.
+    gpu_pause: bool = True
+    gpu_busy_url: str = ""
+
     # The fixed messages the bot posts itself, editable from the admin page ({names} are filled in).
     msg_loading: str = MESSAGE_DEFAULTS["msg_loading"]
     msg_queued: str = MESSAGE_DEFAULTS["msg_queued"]
@@ -152,6 +159,8 @@ class Settings:
     msg_which_group: str = MESSAGE_DEFAULTS["msg_which_group"]
     msg_group_post_failed: str = MESSAGE_DEFAULTS["msg_group_post_failed"]
     msg_who_is: str = MESSAGE_DEFAULTS["msg_who_is"]
+    msg_gpu_pause: str = MESSAGE_DEFAULTS["msg_gpu_pause"]
+    msg_gpu_back: str = MESSAGE_DEFAULTS["msg_gpu_back"]
 
     @property
     def local_chat(self) -> bool:
@@ -230,6 +239,8 @@ class Settings:
             attachment_retention_days=int(e.get("ATTACHMENT_RETENTION_DAYS") or cls.attachment_retention_days),
             kuma_push_url=e.get("KUMA_PUSH_URL") or "",
             announce_startup=_bool(e.get("ANNOUNCE_STARTUP"), cls.announce_startup),
+            gpu_pause=_bool(e.get("GPU_PAUSE"), cls.gpu_pause),
+            gpu_busy_url=(e.get("GPU_BUSY_URL") or "").strip(),
         )
 
 
