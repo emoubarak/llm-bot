@@ -45,6 +45,14 @@ _INTERJECTION = re.compile(r"^\s*(mdr+|ptdr+|lol|xd|wallah|wesh|wsh|frr|fr[ée]r
 # "Arthurge: Arthurge: lilo…": the same "Name:" written twice in a row
 _DOUBLE_LABEL = re.compile(r"^(\s*[^\W\d][^:\n]{0,40}:\s*)(?:\1)+", re.M)
 TIC_MEMORY = 5
+
+
+def _face_names(row) -> list[str]:
+    """The name of a saved photo, then the other names of a character (People page)."""
+    keys = row.keys() if hasattr(row, "keys") else []
+    aliases = row["aliases"] if "aliases" in keys else ""
+    return [row["name"], *(a.strip() for a in (aliases or "").split(",") if a.strip())]
+
 # "montre-moi d'abord", "envoie-le moi", "garde-le ici": the owner wants to see it before the group does (folded)
 _SHOW_FIRST = re.compile(r"\b(montre|fais voir|d'?abord|avant de l'?envoyer|ici|a moi|envoie[- ]?(le|la)?[- ]?moi|"
                          r"garde[- ]?(le|la)?|pas dans le groupe|show me|first)\b")   # the bot's last replies in the chat whose opening word is not repeated
@@ -731,8 +739,8 @@ class Agent:
                     return match[0], everyone[match[0]][0], []
                 if match:
                     return None, attempt, [everyone[a][0] for a in match]
-            for key, row in saved.items():  # someone saved by name only
-                if stats._fold(row["name"]) == want:
+            for key, row in saved.items():  # someone saved by name only, or a character and its other names
+                if want in {stats._fold(n) for n in _face_names(row)}:
                     return key, row["name"], []
         return "name:" + stats._fold(tries[1] or raw), tries[1] or raw, []
 
@@ -746,7 +754,7 @@ class Agent:
         if key in saved:
             return saved[key]
         names = {stats._fold(n) for n in self._everyone().get(key, [])} | {stats._fold(display)}
-        return next((r for r in saved.values() if stats._fold(r["name"]) in names), None)
+        return next((r for r in saved.values() if {stats._fold(n) for n in _face_names(r)} & names), None)
 
     def _named_with_photo(self, text: str) -> list[str]:
         """The people with a saved photo that a text names (a display name, a nickname of the who-is-who note)."""
@@ -754,7 +762,7 @@ class Agent:
         everyone = self._everyone()
         out = []
         for key, row in self.store.faces().items():
-            names = everyone.get(key, []) + [row["name"]]
+            names = everyone.get(key, []) + _face_names(row)
             if any(f" {re.sub(r'[^a-z0-9]+', ' ', stats._fold(n)).strip()} " in folded for n in names if n.strip()):
                 out.append(row["name"])
         return out
@@ -779,6 +787,8 @@ class Agent:
         for person in people:
             key, _ = self._person(person)
             where = self.store.chats_of(key) & set(groups.values())
+            if not where:   # a character, or someone who never wrote in a group: says nothing of the group
+                continue
             chats = where if chats is None else chats & where
         if chats and len(chats) == 1:
             chat = next(iter(chats))
@@ -815,7 +825,8 @@ class Agent:
 
     def _faces_note(self) -> str:
         rows = self.store.faces().values() if self.store else []
-        return ", ".join(r["name"] for r in rows)
+        return ", ".join(r["name"] + (f" (also called {', '.join(_face_names(r)[1:])})" if _face_names(r)[1:] else "")
+                         for r in rows)
 
     def _member_list(self, chat_id: str) -> str:
         return ", ".join(n[0] for n in self._member_names(chat_id).values()) or "none known"

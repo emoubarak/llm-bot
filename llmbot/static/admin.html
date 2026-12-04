@@ -666,20 +666,30 @@ async function refreshPeople() {
   try { people = await api("GET", "/api/people"); } catch (e) { if (e.message !== "login") peopleError = e.message; }
   if (page === "people") render();
 }
-function resizedPhoto(file) {   // at most 1024 px a side, JPEG: a phone photo is 3 to 8 MB, the bot needs a face
+function readAsDataURL(file) {
   return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement("canvas");
-      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(img.src);
-      resolve(c.toDataURL("image/jpeg", 0.88));
-    };
-    img.onerror = () => reject(new Error("This file is not a photo the browser can read."));
-    img.src = URL.createObjectURL(file);
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error("The file could not be read."));
+    r.readAsDataURL(file);
   });
+}
+// at most 1024 px a side, JPEG: a phone photo is 3 to 8 MB, the bot needs a face. Read as a data: URL, not a
+// blob: one, which the page's content policy blocks (every photo was refused, 2026-12-04)
+async function resizedPhoto(file) {
+  const raw = await readAsDataURL(file);
+  try {
+    const img = new Image();
+    await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = raw; });
+    const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.88);
+  } catch (e) {   // a format the browser cannot show: sent as it is if the bot can use it
+    if (/^data:image\/(jpeg|png|webp);/.test(raw) && file.size <= 3e6) return raw;
+    throw new Error("This photo format cannot be used (" + (file.type || "unknown type") + "): send a JPEG, PNG or WebP.");
+  }
 }
 async function setPhoto(p, file) {
   if (!file) return;

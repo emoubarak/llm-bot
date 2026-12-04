@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 
 from llmbot import runtime_config as rc
-from llmbot import faces, webtools
+from llmbot import faces, stats, webtools
 from types import SimpleNamespace
 
 from llmbot.agent import tools_for
@@ -432,11 +432,41 @@ class AdminService:
             out.append({**p, "nicknames": list(dict.fromkeys(others)), "photo": face is not None,
                         "photo_ts": face["ts"] if face else None})
         for key, face in saved.items():
-            if key not in people:
-                out.append({"person": key, "names": [face["name"]], "nicknames": [], "groups": [], "last": None,
-                            "photo": True, "photo_ts": face["ts"]})
-        out.sort(key=lambda p: (not p["photo"], p["names"][0].lower()))
+            if key not in people:   # a character added on this page, or someone saved in chat who never wrote
+                aliases = [a.strip() for a in (face["aliases"] or "").split(",") if a.strip()]
+                out.append({"person": key, "names": [face["name"]], "nicknames": aliases, "groups": [], "last": None,
+                            "photo": True, "photo_ts": face["ts"], "character": True})
+        out.sort(key=lambda p: (bool(p.get("character")), not p["photo"], p["names"][0].lower()))
         return {"people": out, "signal": bool(groups)}
+
+    def save_character(self, person: str, name: str, aliases, photo: str) -> dict:
+        """A character of the memes who is not a member (a celebrity, a pet, a running joke): a name, other names,
+        a photo. New: the photo is required. Existing (person given): names change, the photo only if sent."""
+        name = " ".join(str(name or "").split())[:80]
+        if not name:
+            raise rc.ConfigError("Give the character a name.")
+        if isinstance(aliases, str):
+            aliases = aliases.split(",")
+        aliases = ", ".join(dict.fromkeys(a for a in (" ".join(str(x).split())[:80] for x in aliases or [])
+                                          if a and a.lower() != name.lower()))[:400]
+        people = self.people()["people"]
+        wanted = {name.lower(), *(a.lower() for a in aliases.split(", ") if a)}
+        for p in people:
+            if p["person"] != person and wanted & {n.lower() for n in p["names"] + p["nicknames"]}:
+                raise rc.ConfigError(f"That name is already {p['names'][0]}: add the photo on their row.")
+        saved = self.store.faces()
+        if person:
+            if person not in saved or not person.startswith("name:"):
+                raise rc.ConfigError("Unknown character.")
+            self.store.rename_face(person, name, aliases)
+            if photo:
+                self.set_person_photo(person, name, photo, aliases=aliases)
+            return {"ok": True, "person": person}
+        if not photo:
+            raise rc.ConfigError("Add a photo of the character.")
+        key = "name:" + stats._fold(name)
+        self.set_person_photo(key, name, photo, aliases=aliases, new=True)
+        return {"ok": True, "person": key}
 
     def person_photo(self, person: str) -> tuple[bytes, str] | None:
         face = self.store.faces().get(person)
@@ -444,18 +474,19 @@ class AdminService:
             return None
         return Path(face["path"]).read_bytes(), face["content_type"]
 
-    def set_person_photo(self, person: str, name: str, data_url_: str) -> dict:
+    def set_person_photo(self, person: str, name: str, data_url_: str, aliases: str | None = None,
+                         new: bool = False) -> dict:
         m = re.fullmatch(r"data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)", data_url_ or "")
         if not person or not m:
             raise rc.ConfigError("Send a JPEG, PNG or WebP photo.")
-        known = person in {p["person"] for p in self.people()["people"]}
+        known = new or person in {p["person"] for p in self.people()["people"]}
         if not known:
             raise rc.ConfigError("Unknown person.")
         data = base64.b64decode(m.group(2))
         if len(data) > 3_000_000:
             raise rc.ConfigError("Photo too large (3 MB max).")
         path = faces.save_face(self.live.snapshot.data_dir, person, data, m.group(1))
-        self.store.set_face(person, " ".join(str(name).split())[:80] or person, str(path), m.group(1))
+        self.store.set_face(person, " ".join(str(name).split())[:80] or person, str(path), m.group(1), aliases)
         return {"ok": True}
 
     def delete_person_photo(self, person: str) -> dict:
@@ -548,7 +579,7 @@ class _Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        limit = MAX_PHOTO_BODY if urlparse(self.path).path == "/api/people/photo" else MAX_BODY
+        limit = MAX_PHOTO_BODY if urlparse(self.path).path in ("/api/people/photo", "/api/people/character") else MAX_BODY
         if not 0 <= n <= limit:
             self.close_connection = True   # the body is not read: this connection cannot be reused
             raise rc.ConfigError("Invalid request.")
@@ -667,6 +698,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/people/photo" and method == "POST":
                 self._json(200, self.admin.set_person_photo(str(body.get("person") or ""), str(body.get("name") or ""),
                                                             str(body.get("photo") or "")))
+            elif path == "/api/people/character" and method == "POST":
+                self._json(200, self.admin.save_character(str(body.get("person") or ""), str(body.get("name") or ""),
+                                                          body.get("aliases") or "", str(body.get("photo") or "")))
             elif path == "/api/people/delete" and method == "POST":
                 self._json(200, self.admin.delete_person_photo(str(body.get("person") or "")))
             elif path == "/api/restart" and method == "POST":

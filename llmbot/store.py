@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS faces (
     name          TEXT NOT NULL,
     path          TEXT NOT NULL,
     content_type  TEXT NOT NULL,
-    ts            INTEGER NOT NULL
+    ts            INTEGER NOT NULL,
+    aliases       TEXT NOT NULL DEFAULT ''   -- other names of a character, comma separated
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -139,6 +140,8 @@ class Store:
                 if column == "failed":
                     # reminders the old version had given up on (5 attempts) must not come back to life
                     self._db.execute("UPDATE reminders SET failed=1 WHERE done=0 AND attempts>=5")
+        if "aliases" not in {r["name"] for r in self._db.execute("PRAGMA table_info(faces)")}:
+            self._db.execute("ALTER TABLE faces ADD COLUMN aliases TEXT NOT NULL DEFAULT ''")
         self._db.commit()
 
     def close(self) -> None:
@@ -291,10 +294,19 @@ class Store:
         return {r["chat_id"] for r in self._db.execute(
             "SELECT DISTINCT chat_id FROM messages WHERE author_id=?", (author_id,))}
 
-    def set_face(self, person: str, name: str, path: str, content_type: str) -> None:
-        self._db.execute("INSERT OR REPLACE INTO faces (person, name, path, content_type, ts) VALUES (?,?,?,?,?)",
-                         (person, name, path, content_type, int(time.time() * 1000)))
+    def set_face(self, person: str, name: str, path: str, content_type: str, aliases: str | None = None) -> None:
+        """aliases None keeps the ones already saved."""
+        if aliases is None:
+            old = self._db.execute("SELECT aliases FROM faces WHERE person=?", (person,)).fetchone()
+            aliases = old["aliases"] if old else ""
+        self._db.execute("INSERT OR REPLACE INTO faces (person, name, path, content_type, ts, aliases) VALUES (?,?,?,?,?,?)",
+                         (person, name, path, content_type, int(time.time() * 1000), aliases))
         self._db.commit()
+
+    def rename_face(self, person: str, name: str, aliases: str) -> bool:
+        cur = self._db.execute("UPDATE faces SET name=?, aliases=? WHERE person=?", (name, aliases, person))
+        self._db.commit()
+        return cur.rowcount > 0
 
     def faces(self) -> dict[str, sqlite3.Row]:
         return {r["person"]: r for r in self._db.execute("SELECT * FROM faces ORDER BY name")}
