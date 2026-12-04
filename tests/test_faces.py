@@ -189,3 +189,14 @@ async def test_a_long_caption_is_refused_before_paying(owned: Harness):
 
 def test_emoji_are_left_out_of_the_caption():
     assert faces.clean_caption("quand le gratin 😂🔥 est froid’ «ok» é") == "quand le gratin est froid’ «ok» é"
+
+
+async def test_a_character_is_found_by_an_other_name_and_does_not_pick_the_group(owned: Harness, tmp_path):
+    path = faces.save_face(tmp_path, "name:le voisin", b"x", "image/png")
+    from tests.conftest import PNG_1PX
+    path.write_bytes(PNG_1PX)
+    owned.store.set_face("name:le voisin", "Le Voisin", str(path), "image/png", "voisin, le gars d'en face")
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["le gars d'en face"]}}, "ok"]
+    await owned.run(group_message(PAUL, "meme du gars d'en face", private=True))
+    assert len(owned.llm.image_calls[-1]["references"]) == 1
+    assert "Le Voisin (also called voisin, le gars d'en face)" in owned.llm.last_system()

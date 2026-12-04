@@ -160,7 +160,9 @@ section.page.on{display:grid}
 .person .txt{flex:1;min-width:0}
 .person .name{font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .person .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.person input[type=file]{display:none}
+.person input[type=file],.charbox input[type=file]{display:none}
+.modal .box img.char-prev{width:96px;height:96px;max-width:none;padding:0;border-radius:50%;object-fit:cover;background:var(--zone);justify-self:start}
+.charbox .err{color:var(--bad);font-size:13px}
 @media (max-width:600px){.person{flex-wrap:wrap}.person .acts{width:100%;justify-content:flex-start;padding-left:70px}}
 .tool .try{display:grid;gap:8px;padding:12px;border-radius:var(--r-s);background:var(--zone)}
 .tool pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 var(--font-m);letter-spacing:0;max-height:240px;overflow:auto}
@@ -706,6 +708,34 @@ async function removePhoto(p) {
   try { await api("POST", "/api/people/delete", { person: p.person }); toast("Photo removed"); } catch (e) { if (e.message !== "login") toast(e.message, "bad"); }
   await refreshPeople();
 }
+function characterDialog(p) {   // p: an existing character, or null for a new one
+  let photo = null, error = "";
+  const name = h("input", { id: "ch-name", type: "text", autocomplete: "off", spellcheck: false, value: p ? p.names[0] : "", placeholder: "Jul, Zizou, the neighbour's cat…" });
+  const aliases = h("input", { id: "ch-aliases", type: "text", autocomplete: "off", spellcheck: false, value: p ? p.nicknames.join(", ") : "", placeholder: "Le J, the J" });
+  const prev = h("img", { class: "char-prev", alt: "", hidden: !p, src: p ? "/api/people/photo?person=" + encodeURIComponent(p.person) + "&t=" + p.photo_ts : "" });
+  const file = h("input", { type: "file", accept: "image/*", onchange: async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { photo = await resizedPhoto(f); prev.src = photo; prev.hidden = false; pick.textContent = "Change photo"; err.textContent = ""; }
+    catch (x) { err.textContent = x.message; }
+  } });
+  const pick = h("button", { class: "btn sm", type: "button", onclick: () => file.click() }, p ? "Change photo" : "Choose a photo");
+  const err = h("div", { class: "err", role: "status" });
+  const save = h("button", { class: "btn pri", type: "button", onclick: async () => {
+    save.disabled = true; save.textContent = "Saving…";
+    try {
+      await api("POST", "/api/people/character", { person: p ? p.person : "", name: name.value, aliases: aliases.value, photo: photo || "" });
+      d.close(); toast((p ? "Saved " : "Added ") + name.value.trim()); refreshPeople();
+    } catch (x) { if (x.message !== "login") err.textContent = x.message; save.disabled = false; save.textContent = "Save"; }
+  } }, "Save");
+  const d = openDialog(p ? "Edit a character" : "Add a character", h("div", { class: "box charbox" },
+    h("h3", null, p ? "Edit " + p.names[0] : "Add a character"),
+    h("p", { class: "muted" }, "Someone who is not in your groups (a celebrity, a pet, a running joke). Ask the bot for a meme with this name and it uses the photo."),
+    h("div", { class: "f" }, h("label", { for: "ch-name" }, "Name"), name),
+    h("div", { class: "f" }, h("label", { for: "ch-aliases" }, "Other names"), aliases, h("div", { class: "help" }, "Separated by commas. Optional.")),
+    h("div", { class: "row", style: "gap:14px;align-items:center" }, prev, pick, file), err,
+    h("div", { class: "acts" }, h("button", { class: "btn", type: "button", onclick: () => d.close() }, "Cancel"), save)));
+  name.focus();
+}
 function personRow(p) {
   const initials = p.names[0].split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase();
   const av = h("div", { class: "av" }, p.photo ? h("img", { src: "/api/people/photo?person=" + encodeURIComponent(p.person) + "&t=" + p.photo_ts, alt: "Photo of " + p.names[0] }) : initials);
@@ -715,24 +745,26 @@ function personRow(p) {
   const also = [...p.names.slice(1), ...p.nicknames];
   return h("div", { class: "person" }, av,
     h("div", { class: "txt" },
-      h("div", { class: "name" }, p.names[0], p.photo ? h("span", { class: "pill ok" }, "Photo") : h("span", { class: "pill idle" }, "No photo")),
+      h("div", { class: "name" }, p.names[0], p.character ? h("span", { class: "pill run" }, "Character") : p.photo ? h("span", { class: "pill ok" }, "Photo") : h("span", { class: "pill idle" }, "No photo")),
       also.length ? h("div", { class: "help" }, "Also called " + also.join(", ")) : null,
-      h("div", { class: "help" }, p.groups.length ? "In " + p.groups.join(", ") : "Never seen writing in a group")),
+      h("div", { class: "help" }, p.groups.length ? "In " + p.groups.join(", ") : p.character ? "Not in your groups" : "Never seen writing in a group")),
     h("div", { class: "acts" }, input,
-      h("button", { class: "btn sm" + (p.photo ? "" : " pri"), type: "button", disabled: !!busy, onclick: () => document.getElementById(id).click() }, busy || (p.photo ? "Replace" : "Add photo")),
+      p.character ? h("button", { class: "btn sm", type: "button", onclick: () => characterDialog(p) }, "Edit")
+        : h("button", { class: "btn sm" + (p.photo ? "" : " pri"), type: "button", disabled: !!busy, onclick: () => document.getElementById(id).click() }, busy || (p.photo ? "Replace" : "Add photo")),
       p.photo ? h("button", { class: "btn sm bad", type: "button", disabled: !!busy, onclick: () => removePhoto(p) }, "Remove") : null));
 }
 function pagePeople() {
   const intro = h("p", { class: "help" }, "Ask the bot for an image or a meme of someone with a photo and it uses this photo for their face. "
     + "In private, it then posts the result in their group. People appear here once they have written in a group the bot is in. "
-    + "The photo is sent to the image model with each image of that person.");
+    + "Characters are anyone else you want in memes, with a name and a photo. The photo is sent to the image model with each image of that person.");
   if (peopleError) return [intro, h("div", { class: "card stack" }, h("p", { class: "err" }, "Could not load the people: " + peopleError), h("div", null, h("button", { class: "btn", onclick: refreshPeople }, "Try again")))];
   if (!people) return [intro, h("div", { class: "tools" }, h("h4", null, "PEOPLE"), h("div", { class: "person" }, h("div", { class: "av" }), h("div", { class: "txt help" }, "Loading…")))];
-  if (!people.people.length) return [intro, h("div", { class: "card" }, h("p", null, "Nobody yet. People appear here once they write in a group the bot is in."))];
+  const addBtn = h("div", null, h("button", { class: "btn pri", type: "button", onclick: () => characterDialog(null) }, "Add a character"));
+  if (!people.people.length) return [intro, addBtn, h("div", { class: "card" }, h("p", null, "Nobody yet. People appear here once they write in a group the bot is in."))];
   const q = peopleQuery.trim().toLowerCase();
   const list = people.people.filter(p => !q || [...p.names, ...p.nicknames, ...p.groups].some(n => n.toLowerCase().includes(q)));
   const withPhoto = people.people.filter(p => p.photo).length;
-  return [intro,
+  return [intro, addBtn,
     people.signal ? null : h("p", { class: "help" }, "Signal does not answer right now: group names are missing."),
     people.people.length > 8 ? h("input", { id: "people-q", type: "search", placeholder: "Find someone (name, nickname, group)", value: peopleQuery, autocomplete: "off", oninput: e => { peopleQuery = e.target.value; render(); } }) : null,
     h("div", { class: "tools", role: "list" }, h("h4", null, `PEOPLE · ${list.length}` + (q ? ` of ${people.people.length}` : "") + ` · ${withPhoto} with a photo`), list.map(personRow),

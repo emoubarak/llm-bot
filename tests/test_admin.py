@@ -516,3 +516,22 @@ def test_a_photo_upload_needs_the_custom_header(admin):
     c = client(admin)
     r = c.post("/api/people/photo", json={"person": "x", "photo": "data:image/png;base64,AA=="}, headers={"X-Admin": ""})
     assert r.status_code == 403
+
+
+def test_a_character_has_a_name_other_names_and_a_photo(admin):
+    import base64
+    from llmbot.store import StoredMessage
+    admin.store_.add(StoredMessage(chat_id="Z3JvdXBpZA==", ts=1, author_id="uid-noa", author_name="Noa", kind="text", text="yo"))
+    c = client(admin)
+    photo = "data:image/png;base64," + base64.b64encode(b"\x89PNG fake").decode()
+    assert c.post("/api/people/character", json={"name": "Le Voisin", "aliases": "voisin, le gars d'en face"}).status_code == 400
+    assert c.post("/api/people/character", json={"name": "noa", "photo": photo}).status_code == 400   # a member's name
+    r = c.post("/api/people/character", json={"name": "Le Voisin", "aliases": "voisin, le gars d'en face", "photo": photo})
+    assert r.status_code == 200
+    key = r.json()["person"]
+    people = c.get("/api/people").json()["people"]
+    char = next(p for p in people if p["person"] == key)
+    assert char["character"] and char["nicknames"] == ["voisin", "le gars d'en face"]
+    assert c.post("/api/people/character", json={"person": key, "name": "Le Voisin", "aliases": "voisin"}).status_code == 200
+    assert admin.store_.faces()[key]["aliases"] == "voisin"
+    assert c.post("/api/people/delete", json={"person": key}).json() == {"ok": True}
