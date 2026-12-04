@@ -28,8 +28,11 @@ MESSAGE_DEFAULTS = {
     "msg_lost_in_tools": "I got lost in my tools on that one, ask me again.",
     "msg_restarted": "I restarted, beep-boop, I am model {model} {where}.",
     "msg_reminder_late": "(sorry, late: I was offline)",
+    "msg_which_group": "Which group should I post it in? {groups}",
+    "msg_group_post_failed": "(could not post it in {group})",
 }
 MESSAGE_PLACEHOLDERS = {
+    "msg_which_group": ("groups",), "msg_group_post_failed": ("group",),
     "msg_queued": ("ahead",), "msg_rate_limit": ("limit",), "msg_cleared": ("hidden",), "msg_model_error": ("error",),
     "msg_restarted": ("model", "where"),
 }
@@ -145,6 +148,8 @@ class Settings:
     msg_lost_in_tools: str = MESSAGE_DEFAULTS["msg_lost_in_tools"]
     msg_restarted: str = MESSAGE_DEFAULTS["msg_restarted"]
     msg_reminder_late: str = MESSAGE_DEFAULTS["msg_reminder_late"]
+    msg_which_group: str = MESSAGE_DEFAULTS["msg_which_group"]
+    msg_group_post_failed: str = MESSAGE_DEFAULTS["msg_group_post_failed"]
 
     @property
     def local_chat(self) -> bool:

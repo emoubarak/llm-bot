@@ -36,6 +36,15 @@ def save_face(data_dir: Path, key: str, data: bytes, content_type: str) -> Path:
     return path
 
 
+def clean_caption(text) -> str:
+    """The caption as the font can draw it: Anton has Latin letters, digits and punctuation, no emoji (drawn as
+    empty boxes)."""
+    import unicodedata
+    keep = [ch for ch in str(text or "") if ch.isspace() or (ord(ch) < 0x2100 and unicodedata.category(ch)[0] in "LNPZ")
+            or ch in "€’«»"]
+    return " ".join("".join(keep).split())
+
+
 def _wrap(draw, text: str, font, width: int) -> list[str]:
     lines: list[str] = []
     for word in text.split():
@@ -55,7 +64,7 @@ def caption(data: bytes, top: str = "", bottom: str = "") -> tuple[bytes, str]:
     draw = ImageDraw.Draw(img)
     margin = max(4, w // 25)
     for text, at_top in ((top, True), (bottom, False)):
-        text = " ".join(str(text or "").split()).upper()
+        text = clean_caption(text).upper()
         if not text:
             continue
         size = max(10, h // 9)

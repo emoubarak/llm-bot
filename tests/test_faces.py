@@ -112,3 +112,80 @@ def test_the_caption_is_drawn_and_fits():
     assert out.size == (512, 512)
     top = out.crop((0, 0, 512, 100)).convert("L").getextrema()
     assert top[0] < 40 and top[1] > 220   # black outline and white letters at the top
+
+
+NOA = ("+33666666666", "66666666-6666-6666-6666-666666666666", "Noa")
+
+
+def _to_group(h: Harness, before: int) -> list:
+    return [m for m in h.sent()[before:] if m.recipients == [ChatTestCase.group_id]]
+
+
+async def test_the_image_goes_to_the_group_even_when_the_model_does_not_send_it(owned: Harness):
+    """The local model never called send_to_group (0 in 8, 2026-12-04): code routes the image."""
+    await _save_lea(owned)
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Lea"], "top_text": "a"}},
+                        "voilà"]
+    before = len(owned.sent())
+    await owned.run(group_message(PAUL, "fais un meme de Lea", private=True))
+    group = _to_group(owned, before)
+    assert len(group) == 1 and group[0].base64_attachments
+    assert owned.sent()[-1].message == "voilà" and not owned.sent()[-1].base64_attachments
+
+
+async def test_show_me_first_keeps_it_here_then_send_it_posts_the_same_image(owned: Harness):
+    await _save_lea(owned)
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Lea"]}}, "la voilà"]
+    before = len(owned.sent())
+    await owned.run(group_message(PAUL, "fais un meme de Lea, montre-le moi d'abord", private=True))
+    assert _to_group(owned, before) == [] and owned.sent()[-1].base64_attachments
+    owned.llm.script = [{"name": "send_to_group", "arguments": {}}, "envoyé"]
+    before = len(owned.sent())
+    await owned.run(group_message(PAUL, "parfait envoie-le dans le groupe", private=True))
+    assert len(_to_group(owned, before)) == 1 and len(owned.llm.image_calls) == 1
+
+
+async def test_make_meme_is_sent_back_to_generate_image_for_someone_with_a_photo(owned: Harness):
+    await _save_lea(owned)
+    owned.llm.script = [{"name": "make_meme", "arguments": {"template": "doge", "lines": ["a", "b"]}}, "ok"]
+    await owned.run(group_message(PAUL, "fais un meme de lea qui dit bonjour", private=True))
+    out = [m for m in owned.llm.chat_calls[-1]["messages"] if m["role"] == "tool"][-1]["content"]
+    assert out.startswith("Not with make_meme: Lea has a saved photo")
+
+
+async def test_a_failed_image_posts_nothing_in_the_group(owned: Harness):
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Noa"]}},
+                        {"name": "send_to_group", "arguments": {"message": "regardez"}}, "ok"]
+    before = len(owned.sent())
+    await owned.run(group_message(PAUL, "meme de Noa pour le groupe", private=True))
+    assert _to_group(owned, before) == []
+
+
+async def test_a_photo_saved_by_name_is_found_once_the_person_writes(owned: Harness):
+    owned.llm.script = [{"name": "remember_face", "arguments": {"person": "Noa", "image": "img1"}}, "ok"]
+    await owned.run(group_message(PAUL, "voilà Noa", private=True, attachments=[image_attachment()]))
+    await owned.run(group_message(NOA, "salut"))
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Noa"]}}, "ok"]
+    await owned.run(group_message(PAUL, "image de Noa", private=True))
+    assert len(owned.llm.image_calls[-1]["references"]) == 1
+    owned.llm.script = [{"name": "remember_face", "arguments": {"person": "Noa", "forget": True}}, "ok"]
+    await owned.run(group_message(PAUL, "oublie la photo de Noa", private=True))
+    assert owned.store.faces() == {}
+
+
+async def test_an_ambiguous_name_is_asked_not_saved(owned: Harness):
+    await owned.run(group_message(("+33688888888", "88888888-8888-8888-8888-888888888888", "Noah"), "yo"))
+    await owned.run(group_message(("+33677777777", "77777777-7777-7777-7777-777777777777", "Noam"), "yo"))
+    owned.llm.script = [{"name": "remember_face", "arguments": {"person": "Noa", "image": "img1"}}, "?"]
+    await owned.run(group_message(PAUL, "voilà Noa", private=True, attachments=[image_attachment()]))
+    assert owned.store.faces() == {}
+
+
+async def test_a_long_caption_is_refused_before_paying(owned: Harness):
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "top_text": "mot " * 30}}, "ok"]
+    await owned.run(group_message(PAUL, "image", private=True))
+    assert owned.llm.image_calls == []
+
+
+def test_emoji_are_left_out_of_the_caption():
+    assert faces.clean_caption("quand le gratin 😂🔥 est froid’ «ok» é") == "quand le gratin est froid’ «ok» é"

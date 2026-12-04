@@ -44,7 +44,10 @@ _XML_PARAM = re.compile(r"<parameter=([\w.-]+)>\s*(.*?)\s*</parameter>", re.S)
 _INTERJECTION = re.compile(r"^\s*(mdr+|ptdr+|lol|xd|wallah|wesh|wsh|frr|fr[ée]ro)\b[\s,.!:;]*", re.I)
 # "Arthurge: Arthurge: lilo…": the same "Name:" written twice in a row
 _DOUBLE_LABEL = re.compile(r"^(\s*[^\W\d][^:\n]{0,40}:\s*)(?:\1)+", re.M)
-TIC_MEMORY = 5   # the bot's last replies in the chat whose opening word is not repeated
+TIC_MEMORY = 5
+# "montre-moi d'abord", "envoie-le moi", "garde-le ici": the owner wants to see it before the group does (folded)
+_SHOW_FIRST = re.compile(r"\b(montre|fais voir|d'?abord|avant de l'?envoyer|ici|a moi|envoie[- ]?(le|la)?[- ]?moi|"
+                         r"garde[- ]?(le|la)?|pas dans le groupe|show me|first)\b")   # the bot's last replies in the chat whose opening word is not repeated
 
 
 def opener(text: str) -> str:
@@ -711,21 +714,50 @@ class Agent:
                     names.extend(p for p in parts if p not in names)
         return out
 
+    def _resolve(self, name: str) -> tuple[str | None, str, list[str]]:
+        """(key, name, other candidates) of the person a name designates: a member's author id when exactly one
+        person has that name (or a name starting with it), else "name:<name>" for someone the bot never saw write.
+        Several people match: key None and their names. "Sam Gel (Simo)" is tried whole, then each part."""
+        raw = " ".join(str(name).split())
+        tries = [raw, re.sub(r"\s*\(.*?\)\s*", " ", raw).strip(), *re.findall(r"\(([^)]*)\)", raw)]
+        everyone = self._everyone()
+        known = {a: {stats._fold(n) for n in names} for a, names in everyone.items()}
+        saved = self.store.faces()
+        for attempt in dict.fromkeys(t for t in tries if t):
+            want = stats._fold(attempt)
+            for match in ([a for a, k in known.items() if want in k],
+                          [a for a, k in known.items() if len(want) >= 3 and any(n.startswith(want) for n in k)]):
+                if len(match) == 1:
+                    return match[0], everyone[match[0]][0], []
+                if match:
+                    return None, attempt, [everyone[a][0] for a in match]
+            for key, row in saved.items():  # someone saved by name only
+                if stats._fold(row["name"]) == want:
+                    return key, row["name"], []
+        return "name:" + stats._fold(tries[1] or raw), tries[1] or raw, []
+
     def _person(self, name: str) -> tuple[str, str]:
-        """(key, name) of the person a name designates: a member's author id when exactly one person has that
-        name (or a name starting with it), else "name:<name>" for someone the bot never saw write."""
-        want = stats._fold(" ".join(str(name).split()))
-        known = {a: {stats._fold(n) for n in names} for a, names in self._everyone().items()}
-        for match in ([a for a, k in known.items() if want in k],
-                      [a for a, k in known.items() if len(want) >= 3 and any(n.startswith(want) for n in k)]):
-            if len(match) == 1:
-                return match[0], self._everyone()[match[0]][0]
-            if match:
-                break
-        for key, row in self.store.faces().items():  # someone saved by name only
-            if stats._fold(row["name"]) == want:
-                return key, row["name"]
-        return "name:" + want, " ".join(str(name).split())
+        key, display, _ = self._resolve(name)
+        return key or "name:" + stats._fold(display), display
+
+    def _face_row(self, key: str, display: str):
+        """The saved photo of a person: under their key, or under one of their names (saved before they wrote)."""
+        saved = self.store.faces()
+        if key in saved:
+            return saved[key]
+        names = {stats._fold(n) for n in self._everyone().get(key, [])} | {stats._fold(display)}
+        return next((r for r in saved.values() if stats._fold(r["name"]) in names), None)
+
+    def _named_with_photo(self, text: str) -> list[str]:
+        """The people with a saved photo that a text names (a display name, a nickname of the who-is-who note)."""
+        folded = " " + re.sub(r"[^a-z0-9]+", " ", stats._fold(text)) + " "
+        everyone = self._everyone()
+        out = []
+        for key, row in self.store.faces().items():
+            names = everyone.get(key, []) + [row["name"]]
+            if any(f" {re.sub(r'[^a-z0-9]+', ' ', stats._fold(n)).strip()} " in folded for n in names if n.strip()):
+                out.append(row["name"])
+        return out
 
     def _group(self, req: AgentRequest, name: str, people: list[str]) -> tuple[str, str] | str:
         """(chat id, group name) for send_to_group, or what to tell the model. Empty name: the only group, or the
@@ -752,6 +784,34 @@ class Agent:
             chat = next(iter(chats))
             return chat, next(g for g, c in groups.items() if c == chat)
         return "Which group? Ask the owner: " + ", ".join(groups) + "."
+
+    def _last_own_image(self, req: AgentRequest) -> tuple[bytes, str] | None:
+        """The last image the bot posted in this chat (a meme shown first, then "envoie-le")."""
+        for m in reversed((*req.window, *req.thread)):
+            if self._own(m):
+                for img in m.images():
+                    if Path(img["path"]).exists():
+                        return Path(img["path"]).read_bytes(), img["content_type"]
+        return None
+
+    def _route_to_group(self, req: AgentRequest, result: AgentResult, asked: StoredMessage | None) -> None:
+        """An image of people with a photo, asked by the owner in private, goes to their group whether or not the
+        model called send_to_group: the local model never did, 0 times in 8 (2026-12-04). Not when the owner asks
+        to see it first; no group found: it stays here and the owner is asked which one."""
+        if result.send_to or not (req.owner and req.private and req.groups and result.images and result.people):
+            return
+        text = asked.text if asked else ""
+        if _SHOW_FIRST.search(stats._fold(text)):
+            return
+        folded = stats._fold(text)
+        named = [g for g in req.groups if stats._fold(g) and stats._fold(g) in folded]
+        target = self._group(req, named[0] if len(named) == 1 else "", result.people)
+        if isinstance(target, str):
+            result.text = (result.text + "\n" if result.text else "") + message(
+                self.settings, "msg_which_group", groups=", ".join(req.groups))
+            return
+        result.send_to, result.send_to_name = target
+        logger.info("image of %s routed to the group %s", ", ".join(result.people), result.send_to_name)
 
     def _faces_note(self) -> str:
         rows = self.store.faces().values() if self.store else []
@@ -970,12 +1030,13 @@ class Agent:
             wanted = args.get("people") or []
             if isinstance(wanted, str):
                 wanted = [wanted]
-            saved = self.store.faces() if wanted else {}
             who: list[str] = []
             missing = []
             for name_ in wanted:
-                key, display = self._person(str(name_))
-                row = saved.get(key)
+                key, display, several = self._resolve(str(name_))
+                if key is None:
+                    return f"{name_} can be {', '.join(several)}: ask the owner which one."
+                row = self._face_row(key, display)
                 loaded = (await load_image(Path(row["path"]).read_bytes(), row["content_type"])
                           if row and Path(row["path"]).exists() else None)
                 if loaded is None:
@@ -987,6 +1048,17 @@ class Agent:
                 return (f"No photo saved for {', '.join(missing)}. People with a photo: "
                         f"{self._faces_note() or 'none'}. Describe them in the prompt instead, or say the owner can "
                         "send their photo.")
+            top = faces.clean_caption(args.get("top_text"))
+            bottom = faces.clean_caption(args.get("bottom_text"))
+            too_long = [t for t in (top, bottom) if len(t) > faces.CAPTION_CHARS]
+            if too_long:
+                return (f"Caption too long ({len(too_long[0])} characters, {faces.CAPTION_CHARS} max): shorten it and "
+                        "call generate_image again.")
+            if top or bottom:
+                for text in (top, bottom):
+                    if text:
+                        prompt = re.sub(re.escape(text), " ", prompt, flags=re.I)
+                prompt = " ".join(prompt.split()) + " No text, letters or caption in the image."
             if who:
                 prompt = (" ".join(f"Reference image {i + 1} is {n}: same face, recognisable." for i, n in enumerate(who))
                           + " " + prompt)
@@ -998,8 +1070,6 @@ class Agent:
                                                     aspect_ratio=ratio, references=refs[:8] or None)
             except OpenRouterError as e:
                 return f"Generation failed: {e}"
-            top = str(args.get("top_text") or "").strip()[:faces.CAPTION_CHARS]
-            bottom = str(args.get("bottom_text") or "").strip()[:faces.CAPTION_CHARS]
             image = (await faces.add_caption(out.data, top, bottom)) if top or bottom else None
             result.images.append(image or await load_signal_image(out.data, out.media_type))
             result.image_costs.append((out.model, out.cost))
@@ -1014,9 +1084,12 @@ class Agent:
             person = " ".join(str(args.get("person") or "").split())
             if not person:
                 return "Say who is on the photo."
-            key, display = self._person(person)
+            key, display, several = self._resolve(person)
+            if key is None:
+                return f"{person} can be {', '.join(several)}: ask the owner which one."
             if args.get("forget"):
-                path = self.store.delete_face(key)
+                row = self._face_row(key, display)
+                path = self.store.delete_face(row["person"]) if row else None
                 if path is None:
                     return f"No photo of {display} was saved."
                 Path(path).unlink(missing_ok=True)
@@ -1028,6 +1101,9 @@ class Agent:
             if not img or not Path(img["path"]).exists():
                 return (f"Which photo? Identifiers: {', '.join(images)}." if images else
                         "No photo in this conversation: ask the owner to send it with the name.")
+            old = self._face_row(key, display)
+            if old is not None and old["person"] != key:  # saved by name before they wrote: now under their id
+                Path(self.store.delete_face(old["person"]) or "").unlink(missing_ok=True)
             path = faces.save_face(self.settings.data_dir, key, Path(img["path"]).read_bytes(), img["content_type"])
             self.store.set_face(key, display, str(path), img["content_type"])
             logger.info("face saved for %s", display)
@@ -1037,6 +1113,11 @@ class Agent:
         if name == "send_to_group":
             if not (req.owner and req.private):
                 return "Refused: only the owner, in private, posts in a group through you."
+            if not result.images:
+                shown = self._last_own_image(req)
+                if shown is None:
+                    return "Nothing to post: generate the image first (generate_image), then call send_to_group."
+                result.images.append(shown)
             group = " ".join(str(args.get("group") or "").split())
             target = self._group(req, group, result.people)
             if isinstance(target, str):
@@ -1061,8 +1142,14 @@ class Agent:
                 return "Memes are off on this bot."
             if result.memes:
                 return "Refused: one meme per reply."
-            template = str(args.get("template") or "").strip()
             request_text = req.thread[-1].text if req and req.thread else ""
+            if self.settings.images_enabled and self.store and not result.images:
+                with_photo = self._named_with_photo(request_text)
+                if with_photo:
+                    return (f"Not with make_meme: {', '.join(with_photo)} has a saved photo, and a template cannot "
+                            f"show their face. Call generate_image with people={json.dumps(with_photo, ensure_ascii=False)}, "
+                            "a prompt describing the scene and the caption in top_text and bottom_text.")
+            template = str(args.get("template") or "").strip()
             subject = str(args.get("subject") or "").strip() or request_text
             # the bot's own messages, text and images alike (an image is stored as KIND_IMAGE,
             # not KIND_BOT, so the author is what tells them apart)
@@ -1329,6 +1416,7 @@ class Agent:
             result.chat_cost += reply.cost
             result.text = self._fit(reply, BUDGETS[now_cls], draft)
 
+        self._route_to_group(req, result, asked)
         # the prompt forbids the em dash and the model still writes one now and then
         result.text = re.sub(r"^[ \t]*—[ \t]*", "- ", result.text, flags=re.M)
         result.text = re.sub(r"[ \t]*—[ \t]*", ", ", result.text)

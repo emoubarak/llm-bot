@@ -586,7 +586,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         """send_to_group: the reply's images (and the owner's message) posted in the group, stored there as the
         bot's message so a reply to it reaches the bot."""
         files = list(result.images)
-        if not files and not result.group_text:
+        if not files:  # never words alone in the group: a failed generation would spoil the surprise
             return False
         send = SendMessage(text=result.group_text)
         if files:
@@ -726,7 +726,8 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             if posted:
                 await self._say(c, rec, result.text or f"✅ {result.send_to_name}")
                 return
-            result.text = (f"(could not post it in {result.send_to_name}) " + result.text).strip()
+            result.text = (message(self.settings, "msg_group_post_failed", group=result.send_to_name) + " "
+                           + result.text).strip()
         if result.images:
             label = "gif" if all(t == "image/gif" for _, t in result.images) else "generated image"
             await self._say(c, rec, result.text, attachments=result.images, kind=KIND_IMAGE,
