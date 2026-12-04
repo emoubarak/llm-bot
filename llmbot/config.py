@@ -30,9 +30,10 @@ MESSAGE_DEFAULTS = {
     "msg_reminder_late": "(sorry, late: I was offline)",
     "msg_which_group": "Which group should I post it in? {groups}",
     "msg_group_post_failed": "(could not post it in {group})",
+    "msg_who_is": "Who is {name}? Tell me (a nickname of someone), or add their photo on the People page.",
 }
 MESSAGE_PLACEHOLDERS = {
-    "msg_which_group": ("groups",), "msg_group_post_failed": ("group",),
+    "msg_which_group": ("groups",), "msg_who_is": ("name",), "msg_group_post_failed": ("group",),
     "msg_queued": ("ahead",), "msg_rate_limit": ("limit",), "msg_cleared": ("hidden",), "msg_model_error": ("error",),
     "msg_restarted": ("model", "where"),
 }
@@ -150,6 +151,7 @@ class Settings:
     msg_reminder_late: str = MESSAGE_DEFAULTS["msg_reminder_late"]
     msg_which_group: str = MESSAGE_DEFAULTS["msg_which_group"]
     msg_group_post_failed: str = MESSAGE_DEFAULTS["msg_group_post_failed"]
+    msg_who_is: str = MESSAGE_DEFAULTS["msg_who_is"]
 
     @property
     def local_chat(self) -> bool:

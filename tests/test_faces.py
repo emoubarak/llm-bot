@@ -67,7 +67,7 @@ async def test_a_meme_asked_in_private_goes_to_the_group_with_the_face(owned: Ha
     before = len(owned.sent())
     await owned.run(group_message(PAUL, "fais un meme de Lea qui attend son gratin", private=True))
     call = owned.llm.image_calls[-1]
-    assert len(call["references"]) == 1 and call["prompt"].startswith("Reference image 1 is Lea")
+    assert len(call["references"]) == 1 and call["prompt"].startswith("Reference image 1 is the face of lea.")
     assert "gratin" not in call["prompt"].split(":", 1)[0]
     sent = owned.sent()[before:]
     assert len(sent) == 2
@@ -84,7 +84,7 @@ async def test_no_photo_means_no_face_and_the_model_is_told(owned: Harness):
     await owned.run(group_message(PAUL, "meme de Noa", private=True))
     assert owned.llm.image_calls == []
     tool_out = [m for m in owned.llm.chat_calls[-1]["messages"] if m["role"] == "tool"][-1]["content"]
-    assert tool_out.startswith("No photo saved for Noa")
+    assert tool_out.startswith("Nobody called Noa is known")
 
 
 async def test_send_to_group_is_not_offered_in_a_group_nor_to_others(owned: Harness):
@@ -200,3 +200,53 @@ async def test_a_character_is_found_by_an_other_name_and_does_not_pick_the_group
     await owned.run(group_message(PAUL, "meme du gars d'en face", private=True))
     assert len(owned.llm.image_calls[-1]["references"]) == 1
     assert "Le Voisin (also called voisin, le gars d'en face)" in owned.llm.last_system()
+
+
+async def test_only_the_people_the_request_names_get_a_face_labelled_as_asked(owned: Harness, tmp_path):
+    """Asked for "Badr" and someone unknown, the local model added the owner's face (2026-12-04)."""
+    await _save_lea(owned)
+    from dataclasses import replace
+    owned.handler.agent.settings = replace(owned.handler.agent.settings, people="Lea = Lili")
+    path = faces.save_face(tmp_path, PAUL[1], b"x", "image/png")
+    from tests.conftest import PNG_1PX
+    path.write_bytes(PNG_1PX)
+    owned.store.set_face(PAUL[1], "Paul", str(path), "image/png")
+    await owned.run(group_message(PAUL, "salut", ))
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Lili", "Paul"]}}, "ok"]
+    await owned.run(group_message(PAUL, "fais un meme de lili en dauphin", private=True))
+    outs = [m["content"] for m in owned.llm.chat_calls[-1]["messages"] if m["role"] == "tool"]
+    assert outs[0].endswith("(Paul got no face: not named in the request.)")
+    call = owned.llm.image_calls[-1]
+    assert len(call["references"]) == 1 and call["prompt"].startswith("Reference image 1 is the face of Lili (Lea).")
+
+
+async def test_an_unknown_name_is_asked_about_not_replaced(owned: Harness):
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Zorglub"]}}, "c'est qui ?"]
+    await owned.run(group_message(PAUL, "meme de zorglub en dauphin", private=True))
+    out = [m for m in owned.llm.chat_calls[-1]["messages"] if m["role"] == "tool"][-1]["content"]
+    assert out.startswith("Nobody called Zorglub is known") and owned.llm.image_calls == []
+
+
+async def test_an_unknown_name_ends_on_the_question_whatever_the_model_says(owned: Harness):
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Zorglub"]}},
+                        {"name": "generate_image", "arguments": {"prompt": "x"}}, "le délire est servi"]
+    await owned.run(group_message(PAUL, "génère un meme de zorglub en dauphin", private=True))
+    assert owned.llm.image_calls == []
+    assert owned.sent()[-1].message.startswith("Who is Zorglub?")
+
+
+async def test_an_image_asked_and_not_made_is_sent_back_once(owned: Harness):
+    owned.llm.script = ["c'est fait frr", {"name": "generate_image", "arguments": {"prompt": "un chat"}}, "voilà"]
+    await owned.run(group_message(PAUL, "génère un meme de chat", private=True))
+    assert len(owned.llm.image_calls) == 1
+
+
+async def test_a_typo_in_a_name_still_gets_the_face(owned: Harness, tmp_path):
+    from tests.conftest import PNG_1PX
+    path = faces.save_face(tmp_path, "name:badreddine", b"x", "image/png")
+    path.write_bytes(PNG_1PX)
+    owned.store.set_face("name:badreddine", "Badreddine", str(path), "image/png")
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x"}}, "ok"]   # the model names nobody
+    await owned.run(group_message(PAUL, "génère un meme de badredinne qui mange une sandale", private=True))
+    call = owned.llm.image_calls[-1]
+    assert len(call["references"]) == 1 and call["prompt"].startswith("Reference image 1 is the face of Badreddine.")

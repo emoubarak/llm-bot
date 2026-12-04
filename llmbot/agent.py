@@ -2,6 +2,7 @@
 calls tools (history, image generation, spend, web search, weather…), then answers."""
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
@@ -45,6 +46,29 @@ _INTERJECTION = re.compile(r"^\s*(mdr+|ptdr+|lol|xd|wallah|wesh|wsh|frr|fr[ée]r
 # "Arthurge: Arthurge: lilo…": the same "Name:" written twice in a row
 _DOUBLE_LABEL = re.compile(r"^(\s*[^\W\d][^:\n]{0,40}:\s*)(?:\1)+", re.M)
 TIC_MEMORY = 5
+
+
+_SEVERAL = re.compile(r"\b(\d+|deux|trois|quatre|cinq|plusieurs|variantes?|versions|several|two|three|images|memes)\b")
+_IMAGE_ASK = re.compile(r"\b(genere|fais|fait|cree|dessine|make|draw|generate)\b.{0,40}\b(meme|image|photo|dessin|"
+                        r"montage|picture)\b")
+_FIRST_PERSON = re.compile(r"\b(moi|me|m'|ma tete|mon visage|je|j')\b")
+
+
+def _names_in(name: str, text: str) -> bool:
+    """A name written in a text, whole words, accents and capitals ignored, one typo forgiven in a name of 6
+    letters or more ("badredinne" for Badreddine, 2026-12-04)."""
+    n = re.sub(r"[^a-z0-9]+", " ", stats._fold(name)).strip()
+    n = re.sub(r"^(le|la|les|l|the) (?=\S)", "", n)   # "le gars d'en face" in "un meme du gars d'en face"
+    words = re.sub(r"[^a-z0-9]+", " ", stats._fold(text)).split()
+    if not n:
+        return False
+    if f" {n} " in " " + " ".join(words) + " ":
+        return True
+    size = len(n.split())
+    if len(n.replace(" ", "")) < 6:
+        return False
+    return any(difflib.SequenceMatcher(None, n, " ".join(words[i:i + size])).ratio() >= 0.85
+               for i in range(len(words) - size + 1))
 
 
 def _face_names(row) -> list[str]:
@@ -436,6 +460,7 @@ class AgentResult:
     chat_model: str = ""
     silent: bool = False
     people: list[str] = field(default_factory=list)  # whose photo went into an image of this reply
+    ask_who: str = ""    # a name nobody knows: the owner is asked who it is, no image in this reply
     send_to: str | None = None   # a group to post this reply's images in, instead of here (send_to_group)
     send_to_name: str = ""
     group_text: str = ""
@@ -758,13 +783,13 @@ class Agent:
 
     def _named_with_photo(self, text: str) -> list[str]:
         """The people with a saved photo that a text names (a display name, a nickname of the who-is-who note)."""
-        folded = " " + re.sub(r"[^a-z0-9]+", " ", stats._fold(text)) + " "
         everyone = self._everyone()
         out = []
         for key, row in self.store.faces().items():
             names = everyone.get(key, []) + _face_names(row)
-            if any(f" {re.sub(r'[^a-z0-9]+', ' ', stats._fold(n)).strip()} " in folded for n in names if n.strip()):
-                out.append(row["name"])
+            said = next((n for n in names if n.strip() and _names_in(n, text)), None)
+            if said:
+                out.append(said)
         return out
 
     def _group(self, req: AgentRequest, name: str, people: list[str]) -> tuple[str, str] | str:
@@ -890,7 +915,9 @@ class Agent:
               "names look alike. Any other name is not someone of the group: a famous person by that name, or the " \
               "cliché, example or joke character the name evokes. Answer about that, as if it were obvious: never " \
               "ask who it is, never say you do not know them, never point out they are not a member. When a " \
-              "message tells another name of a member (\"Nino c'est OZ\"), call remember_who."
+              "message tells another name of a member (\"Nino c'est OZ\"), call remember_who. A name in a request " \
+              "that is on none of these lists is someone you do not know: never take them for the person writing " \
+              "to you or for anyone listed."
         if members:
             out += ("\nPeople of the owner's groups (the owner is writing to you in private): " if owner_private
                     else "\nMembers here: ") + "; ".join(members) + "."
@@ -1038,27 +1065,59 @@ class Agent:
                     unknown.append(str(key))
             if unknown:
                 return f"Unknown images: {', '.join(unknown)}. Valid identifiers: {', '.join(images) or 'none'}."
+            if result.images and not _SEVERAL.search(stats._fold(req.thread[-1].text if req.thread else "")):
+                # the local model generated twice for one meme, 2 runs in 6 (2026-12-04): paid twice, posted twice
+                return "Refused: the image is already made for this request. Reply now with a short caption."
+            if result.ask_who:
+                return (f"Refused: ask the owner who {result.ask_who} is first, in one short question, and generate "
+                        "nothing in this reply.")
             wanted = args.get("people") or []
             if isinstance(wanted, str):
                 wanted = [wanted]
-            who: list[str] = []
-            missing = []
+            asked_text = " ".join(m.text for m in req.thread if not self._own(m)) if req.thread else ""
+            # everyone the request names who has a photo gets their face, even when the model leaves them out
+            for named in self._named_with_photo(asked_text) if self.store and asked_text else []:
+                if not any(self._resolve(str(w))[0] == self._resolve(named)[0] for w in wanted):
+                    wanted.append(named)
+            # only the faces of people the request names: asked for "Boukantar", unknown, the local model put the
+            # owner's face on him (2026-12-04)
+            who: list[str] = []      # labels for the image model: the name the request uses, then the display name
+            used: set[str] = set()
+            pictured: list[str] = []
+            missing, unknown, not_asked = [], [], []
+            everyone = self._everyone()
             for name_ in wanted:
                 key, display, several = self._resolve(str(name_))
                 if key is None:
                     return f"{name_} can be {', '.join(several)}: ask the owner which one."
                 row = self._face_row(key, display)
+                names = list(dict.fromkeys([*everyone.get(key, []), *(_face_names(row) if row else []), display]))
+                said = next((n for n in [str(name_), *names] if _names_in(n, asked_text)), None)
+                if said is None and key == req.user_id and _FIRST_PERSON.search(stats._fold(asked_text)):
+                    said = "the person asking"
+                if said is None and asked_text:
+                    not_asked.append(str(name_))
+                    continue
                 loaded = (await load_image(Path(row["path"]).read_bytes(), row["content_type"])
                           if row and Path(row["path"]).exists() else None)
                 if loaded is None:
-                    missing.append(str(name_))
-                elif display not in who:
+                    (unknown if key.startswith("name:") and row is None else missing).append(str(name_))
+                elif key not in used:
+                    used.add(key)
                     refs.insert(len(who), loaded)
-                    who.append(display)
+                    who.append(said if stats._fold(said) == stats._fold(display) else f"{said} ({display})")
+                    pictured.append(display)
+            if unknown:
+                result.ask_who = ", ".join(unknown)
+                return (f"Nobody called {', '.join(unknown)} is known and no photo is saved: ask the owner who "
+                        f"{'they are' if len(unknown) > 1 else 'it is'} in one short question, before generating. Never "
+                        "give their role to someone else's face.")
+            if not_asked:   # left out, not refused: a refusal sent the local model in circles (2026-12-04)
+                logger.info("faces left out, not named in the request: %s", ", ".join(not_asked))
             if missing:
                 return (f"No photo saved for {', '.join(missing)}. People with a photo: "
-                        f"{self._faces_note() or 'none'}. Describe them in the prompt instead, or say the owner can "
-                        "send their photo.")
+                        f"{self._faces_note() or 'none'}. Describe them in the prompt instead, without people=, or "
+                        "say the owner can add their photo.")
             top = faces.clean_caption(args.get("top_text"))
             bottom = faces.clean_caption(args.get("bottom_text"))
             too_long = [t for t in (top, bottom) if len(t) > faces.CAPTION_CHARS]
@@ -1071,8 +1130,9 @@ class Agent:
                         prompt = re.sub(re.escape(text), " ", prompt, flags=re.I)
                 prompt = " ".join(prompt.split()) + " No text, letters or caption in the image."
             if who:
-                prompt = (" ".join(f"Reference image {i + 1} is {n}: same face, recognisable." for i, n in enumerate(who))
-                          + " " + prompt)
+                prompt = (" ".join(f"Reference image {i + 1} is the face of {n}." for i, n in enumerate(who))
+                          + (" Each person keeps their own face, recognisable; never give one person's face to "
+                             "another." if len(who) > 1 else " Keep that face recognisable.") + " " + prompt)
             ratio = str(args.get("aspect_ratio") or ("auto" if refs else "1:1"))
             if ratio not in ASPECT_RATIOS:
                 ratio = "auto" if refs else "1:1"
@@ -1081,13 +1141,14 @@ class Agent:
                                                     aspect_ratio=ratio, references=refs[:8] or None)
             except OpenRouterError as e:
                 return f"Generation failed: {e}"
+            result.people.extend(n for n in pictured if n not in result.people)
             image = (await faces.add_caption(out.data, top, bottom)) if top or bottom else None
             result.images.append(image or await load_signal_image(out.data, out.media_type))
             result.image_costs.append((out.model, out.cost))
-            result.people.extend(n for n in who if n not in result.people)
             if (top or bottom) and image is None:
                 return "Image generated, but the caption could not be drawn on it. Put the caption in your reply."
-            return "Image generated, it will be sent with your reply. Now reply with a short caption."
+            left = (f" ({', '.join(not_asked)} got no face: not named in the request.)" if not_asked else "")
+            return "Image generated, it will be sent with your reply. Now reply with a short caption." + left
 
         if name == "remember_face":
             if not req.owner:
@@ -1334,6 +1395,7 @@ class Agent:
         recent = [m.text for m in (req.window + req.thread)[-8:] if not self._own(m) and m.text.strip()]
         names = tuple({m.author_name for m in (*req.window, *req.thread) if not self._own(m)})
         retried = False  # one more try per reply, whatever the reason: a local call takes seconds
+        image_nudged = False  # sent back once for answering an image request without making one
         used: set[str] = set()
         announced = cls  # the class whose word count the model was given
         draft = ""       # a too long answer sent back for a shorter version
@@ -1370,6 +1432,13 @@ class Agent:
                 fault = (self._reply_fault(strip_tool_markup(reply.text), req, asked)
                          if can_retry and asked is not None and self.store and reply.text.strip()
                          and reply.text.strip() != SILENCE else None)
+                if (not fault and not image_nudged and round_no < MAX_ROUNDS - 1 and asked is not None
+                        and self.settings.images_enabled
+                        and not result.images and not result.ask_who and not used & {"generate_image", "make_meme"}
+                        and _IMAGE_ASK.search(stats._fold(asked.text))):
+                    # "génère un meme de …" answered "on vient de générer un truc" with nothing made (2026-12-04)
+                    fault = "you were asked for an image or a meme and made none: call generate_image now"
+                    image_nudged = True
                 if fault:
                     retried = True
                     logger.warning("answer sent back (%s): %s", fault[:80], reply.text[:120])
@@ -1427,6 +1496,9 @@ class Agent:
             result.chat_cost += reply.cost
             result.text = self._fit(reply, BUDGETS[now_cls], draft)
 
+        if result.ask_who and not result.images:
+            # the model wrote "le délire est servi" over a refused image (2026-12-04): the question, in code
+            result.text = message(self.settings, "msg_who_is", name=result.ask_who)
         self._route_to_group(req, result, asked)
         # the prompt forbids the em dash and the model still writes one now and then
         result.text = re.sub(r"^[ \t]*—[ \t]*", "- ", result.text, flags=re.M)
