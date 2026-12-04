@@ -687,11 +687,12 @@ async function resizedPhoto(file) {
     const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement("canvas");
     c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);   // a transparent PNG on white, not black
+    g.drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL("image/jpeg", 0.88);
-  } catch (e) {   // a format the browser cannot show: sent as it is if the bot can use it
-    if (/^data:image\/(jpeg|png|webp);/.test(raw) && file.size <= 3e6) return raw;
-    throw new Error("This photo format cannot be used (" + (file.type || "unknown type") + "): send a JPEG, PNG or WebP.");
+  } catch (e) {   // the browser cannot show it: not a photo, or a format the bot cannot use either (HEIC)
+    throw new Error("This file cannot be used as a photo (" + (file.type || "unknown type") + "): send a JPEG, PNG or WebP.");
   }
 }
 async function setPhoto(p, file) {
@@ -705,12 +706,16 @@ async function setPhoto(p, file) {
   await refreshPeople();
 }
 async function removePhoto(p) {
-  if (!await confirmBox("Remove the photo of " + p.names[0] + "?", "The bot will no longer be able to show their face in images. You can add a photo again at any time.", "Remove", true)) return;
+  const ok = p.character
+    ? await confirmBox("Remove " + p.names[0] + "?", "The character, their other names and their photo are deleted. The bot will no longer know them.", "Remove", true)
+    : await confirmBox("Remove the photo of " + p.names[0] + "?", "The bot will no longer be able to show their face in images. You can add a photo again at any time.", "Remove", true);
+  if (!ok) return;
   try { await api("POST", "/api/people/delete", { person: p.person }); toast("Photo removed"); } catch (e) { if (e.message !== "login") toast(e.message, "bad"); }
   await refreshPeople();
 }
 function characterDialog(p) {   // p: an existing character, or null for a new one
-  let photo = null, error = "";
+  let photo = null;
+  const opener = document.activeElement;
   const name = h("input", { id: "ch-name", type: "text", autocomplete: "off", spellcheck: false, value: p ? p.names[0] : "", placeholder: "Jul, Zizou, the neighbour's cat…" });
   const aliases = h("input", { id: "ch-aliases", type: "text", autocomplete: "off", spellcheck: false, value: p ? p.nicknames.join(", ") : "", placeholder: "Le J, the J" });
   const prev = h("img", { class: "char-prev", alt: "", hidden: !p, src: p ? "/api/people/photo?person=" + encodeURIComponent(p.person) + "&t=" + p.photo_ts : "" });
@@ -734,7 +739,9 @@ function characterDialog(p) {   // p: an existing character, or null for a new o
     h("div", { class: "f" }, h("label", { for: "ch-name" }, "Name"), name),
     h("div", { class: "f" }, h("label", { for: "ch-aliases" }, "Other names"), aliases, h("div", { class: "help" }, "Separated by commas. Optional.")),
     h("div", { class: "row", style: "gap:14px;align-items:center" }, prev, pick, file), err,
-    h("div", { class: "acts" }, h("button", { class: "btn", type: "button", onclick: () => d.close() }, "Cancel"), save)));
+    h("div", { class: "acts" }, h("button", { class: "btn", type: "button", onclick: () => d.close() }, "Cancel"), save)),
+    () => { if (opener && opener.isConnected) opener.focus(); });
+  for (const f of [name, aliases]) f.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
   name.focus();
 }
 function personRow(p) {

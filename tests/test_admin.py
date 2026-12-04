@@ -14,6 +14,7 @@ from llmbot.agent import Agent, tools_for
 from llmbot.config import LiveSettings, Settings
 from llmbot.openrouter import OpenRouter
 from llmbot.store import Store
+from tests.conftest import PNG_1PX
 
 TOKEN = "correct horse battery"
 
@@ -500,13 +501,13 @@ def test_people_lists_group_members_and_takes_a_photo(admin):
     assert c.get("/api/people").status_code == 200
     people = c.get("/api/people").json()["people"]
     assert [p["names"][0] for p in people] == ["Noa"] and people[0]["photo"] is False
-    png = base64.b64encode(b"\x89PNG fake").decode()
+    png = base64.b64encode(PNG_1PX).decode()
     assert c.post("/api/people/photo", json={"person": "uid-stranger", "photo": "data:image/png;base64," + png}).status_code == 400
     assert c.post("/api/people/photo", json={"person": "uid-noa", "photo": "data:text/html;base64," + png}).status_code == 400
     assert c.post("/api/people/photo", json={"person": "uid-noa", "name": "Noa", "photo": "data:image/png;base64," + png}).status_code == 200
     assert c.get("/api/people").json()["people"][0]["photo"] is True
     r = c.get("/api/people/photo", params={"person": "uid-noa"})
-    assert r.status_code == 200 and r.content == b"\x89PNG fake" and r.headers["content-type"] == "image/png"
+    assert r.status_code == 200 and r.content == PNG_1PX and r.headers["content-type"] == "image/png"
     assert client(admin, login=False).get("/api/people/photo", params={"person": "uid-noa"}).status_code == 401
     assert c.post("/api/people/delete", json={"person": "uid-noa"}).json() == {"ok": True}
     assert admin.store_.faces() == {}
@@ -523,7 +524,7 @@ def test_a_character_has_a_name_other_names_and_a_photo(admin):
     from llmbot.store import StoredMessage
     admin.store_.add(StoredMessage(chat_id="Z3JvdXBpZA==", ts=1, author_id="uid-noa", author_name="Noa", kind="text", text="yo"))
     c = client(admin)
-    photo = "data:image/png;base64," + base64.b64encode(b"\x89PNG fake").decode()
+    photo = "data:image/png;base64," + base64.b64encode(PNG_1PX).decode()
     assert c.post("/api/people/character", json={"name": "Le Voisin", "aliases": "voisin, le gars d'en face"}).status_code == 400
     assert c.post("/api/people/character", json={"name": "noa", "photo": photo}).status_code == 400   # a member's name
     r = c.post("/api/people/character", json={"name": "Le Voisin", "aliases": "voisin, le gars d'en face", "photo": photo})
@@ -535,3 +536,16 @@ def test_a_character_has_a_name_other_names_and_a_photo(admin):
     assert c.post("/api/people/character", json={"person": key, "name": "Le Voisin", "aliases": "voisin"}).status_code == 200
     assert admin.store_.faces()[key]["aliases"] == "voisin"
     assert c.post("/api/people/delete", json={"person": key}).json() == {"ok": True}
+
+
+def test_a_text_file_named_jpg_is_not_a_photo_and_characters_never_overwrite(admin):
+    import base64
+    c = client(admin)
+    fake = "data:image/jpeg;base64," + base64.b64encode(b"just some text, not a picture").decode()
+    assert c.post("/api/people/character", json={"name": "Faux", "photo": fake}).status_code == 400
+    photo = "data:image/png;base64," + base64.b64encode(PNG_1PX).decode()
+    first = c.post("/api/people/character", json={"name": "Alpha", "photo": photo}).json()["person"]
+    assert c.post("/api/people/character", json={"person": first, "name": "Beta"}).status_code == 200
+    second = c.post("/api/people/character", json={"name": "Alpha", "photo": photo}).json()["person"]
+    assert second != first and {r["name"] for r in admin.store_.faces().values()} == {"Alpha", "Beta"}
+    assert c.post("/api/people/character", json={"name": "Bêta", "photo": photo}).status_code == 400

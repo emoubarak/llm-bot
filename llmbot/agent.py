@@ -78,8 +78,10 @@ def _face_names(row) -> list[str]:
     return [row["name"], *(a.strip() for a in (aliases or "").split(",") if a.strip())]
 
 # "montre-moi d'abord", "envoie-le moi", "garde-le ici": the owner wants to see it before the group does (folded)
-_SHOW_FIRST = re.compile(r"\b(montre|fais voir|d'?abord|avant de l'?envoyer|ici|a moi|envoie[- ]?(le|la)?[- ]?moi|"
-                         r"garde[- ]?(le|la)?|pas dans le groupe|show me|first)\b")   # the bot's last replies in the chat whose opening word is not repeated
+# only the owner's own instructions, not words of the caption ("qui dit viens ici", "qui montre ses muscles")
+_SHOW_FIRST = re.compile(r"\b(montre[- ]?(le|la|les)?[- ]?moi|fais[- ](le )?voir|envoie[- ]?(le|la)?[- ]?moi|"
+                         r"garde[- ]?(le|la)?[- ]?(ici|pour moi)|pas dans le groupe|en prive|avant de l'?envoyer|"
+                         r"show (it to )?me)\b")   # the bot's last replies in the chat whose opening word is not repeated
 
 
 def opener(text: str) -> str:
@@ -758,15 +760,21 @@ class Agent:
         saved = self.store.faces()
         for attempt in dict.fromkeys(t for t in tries if t):
             want = stats._fold(attempt)
-            for match in ([a for a, k in known.items() if want in k],
-                          [a for a, k in known.items() if len(want) >= 3 and any(n.startswith(want) for n in k)]):
-                if len(match) == 1:
-                    return match[0], everyone[match[0]][0], []
-                if match:
-                    return None, attempt, [everyone[a][0] for a in match]
-            for key, row in saved.items():  # someone saved by name only, or a character and its other names
+            exact = [a for a, k in known.items() if want in k]
+            if len(exact) == 1:
+                return exact[0], everyone[exact[0]][0], []
+            if exact:
+                return None, attempt, [everyone[a][0] for a in exact]
+            # someone saved by name only, or a character and its other names, before a member whose name
+            # starts with it ("Jul" the character, not Julien)
+            for key, row in saved.items():
                 if want in {stats._fold(n) for n in _face_names(row)}:
                     return key, row["name"], []
+            starts = [a for a, k in known.items() if len(want) >= 3 and any(n.startswith(want) for n in k)]
+            if len(starts) == 1:
+                return starts[0], everyone[starts[0]][0], []
+            if starts:
+                return None, attempt, [everyone[a][0] for a in starts]
         return "name:" + stats._fold(tries[1] or raw), tries[1] or raw, []
 
     def _person(self, name: str) -> tuple[str, str]:
@@ -820,6 +828,12 @@ class Agent:
             return chat, next(g for g, c in groups.items() if c == chat)
         return "Which group? Ask the owner: " + ", ".join(groups) + "."
 
+    def _asked_which_group(self, req: AgentRequest) -> bool:
+        """The bot's last message here asked which group to post an image in."""
+        question = message(self.settings, "msg_which_group", groups="").strip().split("?")[0]
+        last = next((m for m in reversed((*req.window, *req.thread[:-1])) if self._own(m)), None)
+        return bool(last and question and question in last.text)
+
     def _last_own_image(self, req: AgentRequest) -> tuple[bytes, str] | None:
         """The last image the bot posted in this chat (a meme shown first, then "envoie-le")."""
         for m in reversed((*req.window, *req.thread)):
@@ -833,9 +847,19 @@ class Agent:
         """An image of people with a photo, asked by the owner in private, goes to their group whether or not the
         model called send_to_group: the local model never did, 0 times in 8 (2026-12-04). Not when the owner asks
         to see it first; no group found: it stays here and the owner is asked which one."""
+        text = asked.text if asked else ""
+        if (not result.send_to and not result.images and req.owner and req.private and req.groups
+                and self._asked_which_group(req)):
+            named = [g for g in req.groups if stats._fold(g) and stats._fold(g) in stats._fold(text)]
+            shown = self._last_own_image(req) if len(named) == 1 else None
+            if shown is not None:   # the answer to "which group?": the image shown goes there, whatever the model did
+                result.images.append(shown)
+                result.send_to, result.send_to_name = req.groups[named[0]], named[0]
+                result.text = ""
+                logger.info("image shown before routed to the group %s", named[0])
+            return
         if result.send_to or not (req.owner and req.private and req.groups and result.images and result.people):
             return
-        text = asked.text if asked else ""
         if _SHOW_FIRST.search(stats._fold(text)):
             return
         folded = stats._fold(text)

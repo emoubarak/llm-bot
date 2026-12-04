@@ -250,3 +250,37 @@ async def test_a_typo_in_a_name_still_gets_the_face(owned: Harness, tmp_path):
     await owned.run(group_message(PAUL, "génère un meme de badredinne qui mange une sandale", private=True))
     call = owned.llm.image_calls[-1]
     assert len(call["references"]) == 1 and call["prompt"].startswith("Reference image 1 is the face of Badreddine.")
+
+
+async def test_a_character_named_like_the_start_of_a_member_is_the_character(owned: Harness, tmp_path):
+    from tests.conftest import PNG_1PX
+    await owned.run(group_message(("+33699999999", "99999999-9999-9999-9999-999999999999", "Julien"), "yo"))
+    path = faces.save_face(tmp_path, "name:jul", b"x", "image/png")
+    path.write_bytes(PNG_1PX)
+    owned.store.set_face("name:jul", "Jul", str(path), "image/png")
+    assert owned.handler.agent._resolve("jul")[0] == "name:jul"
+
+
+async def test_words_of_the_caption_do_not_keep_the_meme_in_private(owned: Harness):
+    await _save_lea(owned)
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Lea"]}}, "ok"]
+    before = len(owned.sent())
+    await owned.run(group_message(PAUL, "fais un meme de Lea qui dit viens ici à moi d'abord", private=True))
+    assert len(_to_group(owned, before)) == 1
+
+
+async def test_which_group_answered_by_its_name_posts_the_image_shown(owned: Harness, mocker, tmp_path):
+    from llmbot.handler import LLMHandler
+    from tests.conftest import GROUP_INTERNAL, PNG_1PX
+    mocker.patch.object(LLMHandler, "_owner_groups", lambda self, c: {"Famille": GROUP_INTERNAL, "Boulot": "b3RoZXI="})
+    path = faces.save_face(tmp_path, "name:jul", b"x", "image/png")
+    path.write_bytes(PNG_1PX)
+    owned.store.set_face("name:jul", "Jul", str(path), "image/png")
+    owned.llm.script = [{"name": "generate_image", "arguments": {"prompt": "x", "people": ["Jul"]}}, "voilà"]
+    await owned.run(group_message(PAUL, "fais un meme de Jul", private=True))
+    assert owned.sent()[-1].message.endswith("Which group should I post it in? Famille, Boulot")
+    owned.llm.script = ["ok je l'envoie"]
+    before = len(owned.sent())
+    await owned.run(group_message(PAUL, "famille", private=True))
+    group = _to_group(owned, before)
+    assert len(group) == 1 and group[0].base64_attachments and len(owned.llm.image_calls) == 1

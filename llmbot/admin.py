@@ -9,6 +9,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import io
 import json
 import logging
 import os
@@ -450,10 +451,10 @@ class AdminService:
         aliases = ", ".join(dict.fromkeys(a for a in (" ".join(str(x).split())[:80] for x in aliases or [])
                                           if a and a.lower() != name.lower()))[:400]
         people = self.people()["people"]
-        wanted = {name.lower(), *(a.lower() for a in aliases.split(", ") if a)}
+        wanted = {stats._fold(name), *(stats._fold(a) for a in aliases.split(", ") if a)}
         for p in people:
-            if p["person"] != person and wanted & {n.lower() for n in p["names"] + p["nicknames"]}:
-                raise rc.ConfigError(f"That name is already {p['names'][0]}: add the photo on their row.")
+            if p["person"] != person and wanted & {stats._fold(n) for n in p["names"] + p["nicknames"]}:
+                raise rc.ConfigError(f"That name is already {p['names'][0]}: change it on their row.")
         saved = self.store.faces()
         if person:
             if person not in saved or not person.startswith("name:"):
@@ -465,6 +466,8 @@ class AdminService:
         if not photo:
             raise rc.ConfigError("Add a photo of the character.")
         key = "name:" + stats._fold(name)
+        while key in saved:   # a character renamed keeps its first key: never overwrite it
+            key += "+"
         self.set_person_photo(key, name, photo, aliases=aliases, new=True)
         return {"ok": True, "person": key}
 
@@ -485,6 +488,12 @@ class AdminService:
         data = base64.b64decode(m.group(2))
         if len(data) > 3_000_000:
             raise rc.ConfigError("Photo too large (3 MB max).")
+        try:   # a text file renamed .jpg was saved as a photo (2026-12-04)
+            from PIL import Image
+            with Image.open(io.BytesIO(data)) as img:
+                img.verify()
+        except Exception:
+            raise rc.ConfigError("This file is not a photo: send a JPEG, PNG or WebP.") from None
         path = faces.save_face(self.live.snapshot.data_dir, person, data, m.group(1))
         self.store.set_face(person, " ".join(str(name).split())[:80] or person, str(path), m.group(1), aliases)
         return {"ok": True}
