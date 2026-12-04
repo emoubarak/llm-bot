@@ -77,7 +77,7 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
   .btn.ghost:hover{background:var(--bg2);color:var(--fg)}.btn.bad:hover{background:color-mix(in srgb,var(--badb) 100%,var(--bad) 12%)}}
 :focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:2px}
 
-input[type=text],input[type=password],input[type=number],input[type=url],input[type=tel],textarea,select{width:100%;border:1px solid transparent;background:var(--zone);color:var(--fg);border-radius:var(--r-s);
+input[type=text],input[type=password],input[type=number],input[type=url],input[type=tel],input[type=search],textarea,select{width:100%;border:1px solid transparent;background:var(--zone);color:var(--fg);border-radius:var(--r-s);
   padding:9px 12px;font:inherit;font-size:14px;letter-spacing:-.01em;transition:box-shadow .2s ease,background-color .2s ease}
 textarea{resize:vertical;min-height:64px;line-height:1.4}
 input:focus,select:focus,textarea:focus{outline:0;background:var(--card);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 35%,transparent)}
@@ -861,7 +861,7 @@ function render() {
     h("aside", { class: "side" }, h("div", { class: "brand" }, h("b", null, "✦"), "Signal bot settings"), h("nav", { "aria-label": "Sections" }, nav),
       h("div", { class: "foot" }, h("div", { class: "install-slot" }), themeBtn("btn sm ghost", "Light / dark"))),
     h("main", null, h("div", { class: "head" }, h("div", null, h("h1", null, cur[1]), h("p", null, cur[2]),
-      page !== "overview" ? h("p", { class: "help", style: "margin-top:2px" }, "Unless noted otherwise, a change applies as soon as you save.") : null),
+      page !== "overview" && page !== "people" ? h("p", { class: "help", style: "margin-top:2px" }, "Unless noted otherwise, a change applies as soon as you save.") : null),
       h("div", { class: "head-acts" }, h("div", { class: "install-slot" }), themeBtn("btn ghost icon-btn", null))),
       h("section", { class: "page on" }, cur[3]())), bar));
   fillInstallSlots();
