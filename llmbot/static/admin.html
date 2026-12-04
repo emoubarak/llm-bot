@@ -154,6 +154,14 @@ section.page.on{display:grid}
 .tool .name{font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .tool .name .pill{white-space:normal}
 .tool .help{margin-top:1px}
+.person{padding:12px 20px;display:flex;gap:14px;align-items:center;box-shadow:0 -.5px 0 var(--line2)}
+.person .av{flex:none;width:56px;height:56px;border-radius:50%;background:var(--zone);display:grid;place-items:center;overflow:hidden;font-weight:600;font-size:18px;color:var(--mut)}
+.person .av img{width:100%;height:100%;object-fit:cover}
+.person .txt{flex:1;min-width:0}
+.person .name{font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.person .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.person input[type=file]{display:none}
+@media (max-width:600px){.person{flex-wrap:wrap}.person .acts{width:100%;justify-content:flex-start;padding-left:70px}}
 .tool .try{display:grid;gap:8px;padding:12px;border-radius:var(--r-s);background:var(--zone)}
 .tool pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 var(--font-m);letter-spacing:0;max-height:240px;overflow:auto}
 .tool img{max-width:100%;max-height:200px;border-radius:8px}
@@ -422,6 +430,7 @@ const ICONS = {
   tools: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   account: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
   behavior: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>',
+  people: '<rect width="18" height="18" x="3" y="3" rx="3"/><circle cx="12" cy="10" r="3"/><path d="M7 21v-1a5 5 0 0 1 10 0v1"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18Z" fill="currentColor"/>',
 };
 function icon(name) {
@@ -433,7 +442,7 @@ function icon(name) {
 /* ---------- état ---------- */
 let S = null;          // état du serveur
 let D = null;          // brouillon : ce qui est tapé et pas encore enregistré
-const IDS = ["overview", "provider", "tools", "account", "behavior"];
+const IDS = ["overview", "provider", "tools", "people", "account", "behavior"];
 let page = IDS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 let signal = null;
 let models = { chat: [], image: [], audio: [] };
@@ -651,6 +660,75 @@ function pageTools() {
   return out;
 }
 
+let people = null, peopleError = "", peopleQuery = "", peopleBusy = {};
+async function refreshPeople() {
+  peopleError = "";
+  try { people = await api("GET", "/api/people"); } catch (e) { if (e.message !== "login") peopleError = e.message; }
+  if (page === "people") render();
+}
+function resizedPhoto(file) {   // at most 1024 px a side, JPEG: a phone photo is 3 to 8 MB, the bot needs a face
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL("image/jpeg", 0.88));
+    };
+    img.onerror = () => reject(new Error("This file is not a photo the browser can read."));
+    img.src = URL.createObjectURL(file);
+  });
+}
+async function setPhoto(p, file) {
+  if (!file) return;
+  peopleBusy[p.person] = "Saving…"; render();
+  try {
+    await api("POST", "/api/people/photo", { person: p.person, name: p.names[0], photo: await resizedPhoto(file) });
+    toast("Photo of " + p.names[0] + " saved");
+  } catch (e) { if (e.message !== "login") toast(e.message, "bad"); }
+  delete peopleBusy[p.person];
+  await refreshPeople();
+}
+async function removePhoto(p) {
+  if (!await confirmBox("Remove the photo of " + p.names[0] + "?", "The bot will no longer be able to show their face in images. You can add a photo again at any time.", "Remove", true)) return;
+  try { await api("POST", "/api/people/delete", { person: p.person }); toast("Photo removed"); } catch (e) { if (e.message !== "login") toast(e.message, "bad"); }
+  await refreshPeople();
+}
+function personRow(p) {
+  const initials = p.names[0].split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase();
+  const av = h("div", { class: "av" }, p.photo ? h("img", { src: "/api/people/photo?person=" + encodeURIComponent(p.person) + "&t=" + p.photo_ts, alt: "Photo of " + p.names[0] }) : initials);
+  const id = "f-" + p.person.replace(/[^\w-]/g, "");
+  const input = h("input", { id, type: "file", accept: "image/*", onchange: e => setPhoto(p, e.target.files[0]) });
+  const busy = peopleBusy[p.person];
+  const also = [...p.names.slice(1), ...p.nicknames];
+  return h("div", { class: "person" }, av,
+    h("div", { class: "txt" },
+      h("div", { class: "name" }, p.names[0], p.photo ? h("span", { class: "pill ok" }, "Photo") : h("span", { class: "pill idle" }, "No photo")),
+      also.length ? h("div", { class: "help" }, "Also called " + also.join(", ")) : null,
+      h("div", { class: "help" }, p.groups.length ? "In " + p.groups.join(", ") : "Never seen writing in a group")),
+    h("div", { class: "acts" }, input,
+      h("button", { class: "btn sm" + (p.photo ? "" : " pri"), type: "button", disabled: !!busy, onclick: () => document.getElementById(id).click() }, busy || (p.photo ? "Replace" : "Add photo")),
+      p.photo ? h("button", { class: "btn sm bad", type: "button", disabled: !!busy, onclick: () => removePhoto(p) }, "Remove") : null));
+}
+function pagePeople() {
+  const intro = h("p", { class: "help" }, "Ask the bot for an image or a meme of someone with a photo and it uses this photo for their face. "
+    + "In private, it then posts the result in their group. People appear here once they have written in a group the bot is in. "
+    + "The photo is sent to the image model with each image of that person.");
+  if (peopleError) return [intro, h("div", { class: "card stack" }, h("p", { class: "err" }, "Could not load the people: " + peopleError), h("div", null, h("button", { class: "btn", onclick: refreshPeople }, "Try again")))];
+  if (!people) return [intro, h("div", { class: "tools" }, h("h4", null, "PEOPLE"), h("div", { class: "person" }, h("div", { class: "av" }), h("div", { class: "txt help" }, "Loading…")))];
+  if (!people.people.length) return [intro, h("div", { class: "card" }, h("p", null, "Nobody yet. People appear here once they write in a group the bot is in."))];
+  const q = peopleQuery.trim().toLowerCase();
+  const list = people.people.filter(p => !q || [...p.names, ...p.nicknames, ...p.groups].some(n => n.toLowerCase().includes(q)));
+  const withPhoto = people.people.filter(p => p.photo).length;
+  return [intro,
+    people.signal ? null : h("p", { class: "help" }, "Signal does not answer right now: group names are missing."),
+    people.people.length > 8 ? h("input", { id: "people-q", type: "search", placeholder: "Find someone (name, nickname, group)", value: peopleQuery, autocomplete: "off", oninput: e => { peopleQuery = e.target.value; render(); } }) : null,
+    h("div", { class: "tools", role: "list" }, h("h4", null, `PEOPLE · ${list.length}` + (q ? ` of ${people.people.length}` : "") + ` · ${withPhoto} with a photo`), list.map(personRow),
+      list.length ? null : h("div", { class: "person" }, h("div", { class: "txt help" }, "Nobody matches.")))];
+}
+
 function pageAccount() {
   const sg = signal;
   let status;
@@ -694,6 +772,7 @@ const PAGES = [  // id, title, line under it, page, label in the phone's tab bar
   ["overview", "Overview", "Where the bot stands, at a glance.", pageOverview, "Overview"],
   ["provider", "Provider", "Who writes the bot's replies, and with which key.", pageProvider, "Provider"],
   ["tools", "Tools", "What the bot is allowed to do.", pageTools, "Tools"],
+  ["people", "People", "A photo per person, for their face in the images and memes the bot makes.", pagePeople, "People"],
   ["account", "Account and groups", "The Signal number, the bot's name and the groups it answers in.", pageAccount, "Account"],
   ["behavior", "Behaviour", "Limits, memory and maintenance.", pageBehavior, "Behaviour"],
 ];
@@ -770,7 +849,7 @@ function render() {
   const n = changedKeys().length;
   const nav = PAGES.map(([id, label, , , short]) => {
     const badge = id === "overview" && S.restart_pending.length ? h("span", { class: "pill warn badge" }, "Restart") : null;
-    return h("button", { class: id === page ? "on" : "", "aria-label": badge ? label + ", restart needed" : label, "aria-current": id === page ? "page" : undefined, onclick: () => { page = id; saveError = ""; history.replaceState(null, "", "#" + id); render(); window.scrollTo(0, 0); if (id === "account") refreshSignal(); if (id === "provider") refreshModels(); } },
+    return h("button", { class: id === page ? "on" : "", "aria-label": badge ? label + ", restart needed" : label, "aria-current": id === page ? "page" : undefined, onclick: () => { page = id; saveError = ""; history.replaceState(null, "", "#" + id); render(); window.scrollTo(0, 0); if (id === "account") refreshSignal(); if (id === "provider") refreshModels(); if (id === "people") refreshPeople(); } },
       icon(id), h("span", { class: "lbl" }, label), h("span", { class: "lbl-s" }, short), badge);
   });
   const themeBtn = (cls, text) => h("button", { class: cls, type: "button", onclick: toggleTheme, "aria-label": "Switch between light and dark theme" }, icon("theme"), text);
@@ -790,14 +869,14 @@ function render() {
   window.scrollTo(0, pos);
 }
 
-function enter() { refreshSignal(); refreshModels(); }
+function enter() { refreshSignal(); refreshModels(); if (page === "people") refreshPeople(); }
 async function load() {
   S = await api("GET", "/api/state");
   resetDraft();
   render();
   enter();
 }
-addEventListener("hashchange", () => { const id = location.hash.slice(1); if (S && IDS.includes(id) && id !== page) { page = id; render(); window.scrollTo(0, 0); } });
+addEventListener("hashchange", () => { const id = location.hash.slice(1); if (S && IDS.includes(id) && id !== page) { page = id; render(); window.scrollTo(0, 0); if (id === "people") refreshPeople(); } });
 api("GET", "/api/state").then(s => { S = s; resetDraft(); render(); enter(); }).catch(e => { if (e.message !== "login") showLogin(e.message); });
 </script>
 </body>

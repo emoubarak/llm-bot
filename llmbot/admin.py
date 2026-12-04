@@ -21,12 +21,13 @@ from dataclasses import replace
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+import urllib.parse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
 from llmbot import runtime_config as rc
-from llmbot import webtools
+from llmbot import faces, webtools
 from types import SimpleNamespace
 
 from llmbot.agent import tools_for
@@ -53,6 +54,7 @@ APP_FILES = {
 COOKIE = "signalbot_admin"
 SESSION_SECONDS = 7 * 86400
 MAX_BODY = 64_000
+MAX_PHOTO_BODY = 4_000_000   # a photo sent from the People page (resized in the browser first)
 LOGIN_FAILS = 5
 LOGIN_LOCK_SECONDS = 60
 CATALOG_TTL = 1800
@@ -387,6 +389,81 @@ class AdminService:
                                  "Only full", "A query", "A city", "An expression", "Division", "Too many", "The page"))
         return {"ok": not failed, "text": out[:2500]}
 
+    # ── people: a photo per person, for their face in images (owner, 2026-12-04) ──
+
+    def _signal_groups(self) -> dict[str, str]:
+        """Internal group id -> name, from signal-cli; empty when it does not answer."""
+        s = self.live.snapshot
+        try:
+            r = httpx.get(f"http://{s.signal_service}/v1/groups/{urllib.parse.quote(s.phone_number)}", timeout=5)
+            r.raise_for_status()
+            return {(g.get("internal_id") or g["id"]): (g.get("name") or "").strip() for g in r.json()}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return {}
+
+    def people(self) -> dict:
+        """Everyone the bot saw write in a group, with their names, their groups and whether a photo is saved;
+        and the photos saved for someone it never saw write."""
+        s = self.live.snapshot
+        groups = self._signal_groups()
+        db = self.store._db
+        rows = db.execute("SELECT author_id, author_name, chat_id, MAX(ts) AS last FROM messages WHERE kind != 'bot' "
+                          "AND author_id != ? GROUP BY author_id, author_name, chat_id ORDER BY last DESC",
+                          (s.phone_number,)).fetchall()
+        saved = self.store.faces()
+        people: dict[str, dict] = {}
+        for r in rows:
+            in_group = r["chat_id"] in groups if groups else r["chat_id"].endswith("=")
+            if not in_group or r["author_name"] == s.bot_name:
+                continue
+            p = people.setdefault(r["author_id"], {"person": r["author_id"], "names": [], "groups": [], "last": r["last"]})
+            if r["author_name"] not in p["names"]:
+                p["names"].append(r["author_name"])
+            name = groups.get(r["chat_id"]) or "a group"
+            if name not in p["groups"]:
+                p["groups"].append(name)
+        nick = [[x.strip() for x in re.sub(r"\s*\(.*?\)", "", line).split("=") if x.strip()]
+                for line in (s.people or "").splitlines()]
+        out = []
+        for p in people.values():
+            folded = {n.lower() for n in p["names"]}
+            others = [n for line in nick if folded & {x.lower() for x in line} for n in line if n.lower() not in folded]
+            face = saved.get(p["person"])
+            out.append({**p, "nicknames": list(dict.fromkeys(others)), "photo": face is not None,
+                        "photo_ts": face["ts"] if face else None})
+        for key, face in saved.items():
+            if key not in people:
+                out.append({"person": key, "names": [face["name"]], "nicknames": [], "groups": [], "last": None,
+                            "photo": True, "photo_ts": face["ts"]})
+        out.sort(key=lambda p: (not p["photo"], p["names"][0].lower()))
+        return {"people": out, "signal": bool(groups)}
+
+    def person_photo(self, person: str) -> tuple[bytes, str] | None:
+        face = self.store.faces().get(person)
+        if face is None or not Path(face["path"]).exists():
+            return None
+        return Path(face["path"]).read_bytes(), face["content_type"]
+
+    def set_person_photo(self, person: str, name: str, data_url_: str) -> dict:
+        m = re.fullmatch(r"data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)", data_url_ or "")
+        if not person or not m:
+            raise rc.ConfigError("Send a JPEG, PNG or WebP photo.")
+        known = person in {p["person"] for p in self.people()["people"]}
+        if not known:
+            raise rc.ConfigError("Unknown person.")
+        data = base64.b64decode(m.group(2))
+        if len(data) > 3_000_000:
+            raise rc.ConfigError("Photo too large (3 MB max).")
+        path = faces.save_face(self.live.snapshot.data_dir, person, data, m.group(1))
+        self.store.set_face(person, " ".join(str(name).split())[:80] or person, str(path), m.group(1))
+        return {"ok": True}
+
+    def delete_person_photo(self, person: str) -> dict:
+        path = self.store.delete_face(person)
+        if path:
+            Path(path).unlink(missing_ok=True)
+        return {"ok": path is not None}
+
     def signal_status(self) -> dict:
         s = self.live.snapshot
         base = f"http://{s.signal_service}"
@@ -471,7 +548,8 @@ class _Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if not 0 <= n <= MAX_BODY:
+        limit = MAX_PHOTO_BODY if urlparse(self.path).path == "/api/people/photo" else MAX_BODY
+        if not 0 <= n <= limit:
             self.close_connection = True   # the body is not read: this connection cannot be reused
             raise rc.ConfigError("Invalid request.")
         raw = self.rfile.read(n) if n else b"{}"
@@ -528,6 +606,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, self.admin.signal_status())
         elif path == "/api/models":
             self._json(200, self.admin.models_catalog())
+        elif path == "/api/people":
+            self._json(200, self.admin.people())
+        elif path == "/api/people/photo":
+            photo = self.admin.person_photo(parse_qs(urlparse(self.path).query).get("person", [""])[0])
+            if photo is None:
+                self._json(404, {"error": "No photo."})
+            else:
+                self._send(200, *photo)
         elif path == "/api/signal/qr":
             png = self.admin.signal_qr()
             if png is None:
@@ -578,6 +664,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, self.admin.test_provider(body.get("base_url"), body.get("api_key")))
             elif path == "/api/test/tool" and method == "POST":
                 self._json(200, self.admin.test_tool(str(body.get("tool") or ""), str(body.get("input") or "")))
+            elif path == "/api/people/photo" and method == "POST":
+                self._json(200, self.admin.set_person_photo(str(body.get("person") or ""), str(body.get("name") or ""),
+                                                            str(body.get("photo") or "")))
+            elif path == "/api/people/delete" and method == "POST":
+                self._json(200, self.admin.delete_person_photo(str(body.get("person") or "")))
             elif path == "/api/restart" and method == "POST":
                 self.admin.restart()
                 self._json(200, {"ok": True})

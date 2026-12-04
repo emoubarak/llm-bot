@@ -486,3 +486,33 @@ def test_auth_off_opens_the_page_but_still_needs_the_page_header(admin, monkeypa
     assert httpx.put(admin.base + "/api/config", json={}).status_code == 403
     monkeypatch.setenv("ADMIN_AUTH", "")
     assert httpx.get(admin.base + "/api/state").status_code == 401
+
+
+# ── people: a photo per person ──────────────────────────────────────────────
+
+def test_people_lists_group_members_and_takes_a_photo(admin):
+    import base64
+    from llmbot.store import StoredMessage
+    group, dm = "Z3JvdXBpZA==", "11111111-1111-1111-1111-111111111111"
+    admin.store_.add(StoredMessage(chat_id=group, ts=1, author_id="uid-noa", author_name="Noa", kind="text", text="yo"))
+    admin.store_.add(StoredMessage(chat_id=dm, ts=2, author_id="uid-pv", author_name="Private only", kind="text", text="yo"))
+    c = client(admin)
+    assert c.get("/api/people").status_code == 200
+    people = c.get("/api/people").json()["people"]
+    assert [p["names"][0] for p in people] == ["Noa"] and people[0]["photo"] is False
+    png = base64.b64encode(b"\x89PNG fake").decode()
+    assert c.post("/api/people/photo", json={"person": "uid-stranger", "photo": "data:image/png;base64," + png}).status_code == 400
+    assert c.post("/api/people/photo", json={"person": "uid-noa", "photo": "data:text/html;base64," + png}).status_code == 400
+    assert c.post("/api/people/photo", json={"person": "uid-noa", "name": "Noa", "photo": "data:image/png;base64," + png}).status_code == 200
+    assert c.get("/api/people").json()["people"][0]["photo"] is True
+    r = c.get("/api/people/photo", params={"person": "uid-noa"})
+    assert r.status_code == 200 and r.content == b"\x89PNG fake" and r.headers["content-type"] == "image/png"
+    assert client(admin, login=False).get("/api/people/photo", params={"person": "uid-noa"}).status_code == 401
+    assert c.post("/api/people/delete", json={"person": "uid-noa"}).json() == {"ok": True}
+    assert admin.store_.faces() == {}
+
+
+def test_a_photo_upload_needs_the_custom_header(admin):
+    c = client(admin)
+    r = c.post("/api/people/photo", json={"person": "x", "photo": "data:image/png;base64,AA=="}, headers={"X-Admin": ""})
+    assert r.status_code == 403
