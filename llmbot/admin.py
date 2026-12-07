@@ -84,6 +84,7 @@ ALWAYS_ON = ("get_history", "Reread the history", "Finds what was said earlier i
 
 
 class _Server(ThreadingHTTPServer):
+    request_queue_size = 128   # a burst of requests (icons, thumbnails) overflowed the default backlog of 5: the browser retried each refused connection 1 s later
     daemon_threads = True
 
     def handle_error(self, request, client_address) -> None:
