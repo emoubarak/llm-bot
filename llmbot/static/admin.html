@@ -127,6 +127,9 @@ input::placeholder,textarea::placeholder{color:var(--mut);opacity:.8}
 main{padding:34px 36px 140px;max-width:880px;width:100%}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
 .head p{color:var(--mut);margin-top:6px;max-width:56ch}
+.fold{background:var(--card);border-radius:var(--r-s);padding:0 14px;box-shadow:var(--shadow)}
+.fold summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:14px;color:var(--acc)}
+.fold p{padding:0 0 14px}
 section.page{display:none;gap:16px;animation:in .22s var(--ease)}
 section.page.on{display:grid}
 @keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
@@ -628,11 +631,11 @@ function toolRow(t) {
   const state = t.locked ? h("span", { class: "pill ok" }, "Always on")
     : !on ? h("span", { class: "pill idle" }, "Off")
     : t.reason && !S.tools.find(x => x.name === t.name).working ? h("span", { class: "pill warn" }, t.reason)
-    : h("span", { class: "pill ok" }, "On");
+    : null;  // plain on/off is what the switch already shows
   const sw = h("span", { class: "sw" }, h("input", { id: "t-" + t.name, type: "checkbox", role: "switch", checked: on, disabled: t.locked, "aria-label": t.label, onchange: e => { if (e.target.checked) D.tools.delete(t.name); else D.tools.add(t.name); render(); } }), h("i"));
   const tr = TRY[t.name];
   const open = tryState[t.name] && tryState[t.name].open;
-  const parts = [h("div", { class: "top" }, h("div", { class: "txt" }, h("div", { class: "name" }, t.label, state), h("div", { class: "help" }, t.help)),
+  const parts = [h("div", { class: "top" }, h("div", { class: "txt" }, h("div", { class: "name", title: on ? "On" : "Off" }, t.label, state), h("div", { class: "help" }, t.help)),
     (tr !== false && !t.locked) ? h("button", { class: "btn sm", type: "button", "aria-expanded": open ? "true" : "false", onclick: () => { tryState[t.name] = { ...(tryState[t.name] || {}), open: !open }; render(); if (!open) { const i = document.getElementById("try-" + t.name); if (i) i.focus(); } } }, open ? "Close" : "Try") : null, sw)];
   if (t.name === "send_gif") parts.push(h("div", { class: "keybox" }, secretField("klipy_api_key")));
   if (open) {
@@ -766,9 +769,9 @@ function personRow(p) {
       p.photo ? h("button", { class: "btn sm bad", type: "button", disabled: !!busy, onclick: () => removePhoto(p) }, "Remove") : null));
 }
 function pagePeople() {
-  const intro = h("p", { class: "help" }, "Ask the bot for an image or a meme of someone with a photo and it uses this photo for their face. "
+  const intro = h("details", { class: "fold" }, h("summary", null, "How it works"), h("p", { class: "help" }, "Ask the bot for an image or a meme of someone with a photo and it uses this photo for their face. "
     + "In private, it then posts the result in their group. People appear here once they have written in a group the bot is in. "
-    + "Characters are anyone else you want in memes, with a name and a photo. The photo is sent to the image model with each image of that person.");
+    + "Characters are anyone else you want in memes, with a name and a photo. The photo is sent to the image model with each image of that person."));
   if (peopleError) return [intro, h("div", { class: "card stack" }, h("p", { class: "err" }, "Could not load the people: " + peopleError), h("div", null, h("button", { class: "btn", onclick: refreshPeople }, "Try again")))];
   if (!people) return [intro, h("div", { class: "tools" }, h("h4", null, "PEOPLE"), h("div", { class: "person" }, h("div", { class: "av" }), h("div", { class: "txt help" }, "Loading…")))];
   const addBtn = h("div", null, h("button", { class: "btn pri", type: "button", onclick: () => characterDialog(null) }, "Add a character"));
@@ -916,8 +919,7 @@ function render() {
   root.replaceChildren(h("div", { class: "app" + (n ? " dirty" : "") },
     h("aside", { class: "side" }, h("div", { class: "brand" }, h("b", null, "✦"), "Signal bot settings"), h("nav", { "aria-label": "Sections" }, nav),
       h("div", { class: "foot" }, h("div", { class: "install-slot" }), themeBtn("btn sm ghost", "Light / dark"))),
-    h("main", null, h("div", { class: "head" }, h("div", null, h("h1", null, cur[1]), h("p", null, cur[2]),
-      page !== "overview" && page !== "people" ? h("p", { class: "help", style: "margin-top:2px" }, "Unless noted otherwise, a change applies as soon as you save.") : null),
+    h("main", null, h("div", { class: "head" }, h("div", null, h("h1", null, cur[1]), h("p", page !== "overview" && page !== "people" ? { title: "Unless noted otherwise, a change applies as soon as you save." } : null, cur[2])),
       h("div", { class: "head-acts" }, h("div", { class: "install-slot" }), themeBtn("btn ghost icon-btn", null))),
       h("section", { class: "page on" }, cur[3]())), bar));
   fillInstallSlots();
