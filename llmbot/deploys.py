@@ -8,7 +8,10 @@ The feeds come from the `deploy_feeds` setting, one group per line:
     Agency: acme/agency-site, acme/client-sites (satire)
 
 The group is its Signal name or id. "(satire)" writes the note in the bot's own voice, as a shitpost; the default is
-a plain note. The branch says where it went: main = prod, develop = test; other branches (previews) are not told.
+a plain note. "(whatsapp)" posts it in the WhatsApp chat of that exact name instead (llmbot/whatsapp.py), for a team
+that talks there. The branch says where it went: main = prod, develop = test; other branches (previews) are not told.
+A workflow whose file name says staging, test or preview deploys the test version whatever its branch (a project whose
+main goes to staging first, and to production by hand).
 
 What changed is the commits between the previous deploy of that branch and this one, read from the GitHub API with
 `GITHUB_TOKEN` (the repositories are private). Polling, not a webhook: the bot is only reachable on the tailnet, and
@@ -17,7 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
+import os
 import time
 import re
 import urllib.parse
@@ -26,7 +31,7 @@ from dataclasses import dataclass, field
 import httpx
 from signalbot import ReadyHandler, SendMessage
 
-from llmbot import prompts
+from llmbot import prompts, whatsapp
 from llmbot.store import KIND_BOT, Store, StoredMessage
 
 logger = logging.getLogger("llmbot.deploys")
@@ -36,6 +41,8 @@ FIRST_LOOK_SECONDS = 60
 WORKFLOWS_TTL = 3600
 MAX_COMMITS = 40
 SEEN_KEEP = 400
+WA_PREFIX = "wa:"
+PENDING_KEEP = 10
 NOTHING = "RIEN"
 ENV_OF_BRANCH = {"main": "prod", "master": "prod", "production": "prod", "prod": "prod",
                  "develop": "test", "dev": "test", "staging": "test", "test": "test"}
@@ -73,6 +80,7 @@ class Feed:
     chat: str                  # as written: a group name or id
     repos: list[str] = field(default_factory=list)
     tone: str = "plain"        # plain | satire
+    channel: str = "signal"    # signal | whatsapp
 
 
 def parse_feeds(text: str) -> list[Feed]:
@@ -84,10 +92,11 @@ def parse_feeds(text: str) -> list[Feed]:
             continue
         chat, rest = line.split(":", 1)
         tone = "satire" if re.search(r"\(\s*satire\s*\)", rest, re.I) else "plain"
+        channel = "whatsapp" if re.search(r"\(\s*whatsapp\s*\)", rest, re.I) else "signal"
         rest = re.sub(r"\([^)]*\)", "", rest)
         repos = [r for r in re.split(r"[,\s]+", rest) if re.match(r"^[\w.-]+/[\w.-]+$", r)]
         if chat.strip() and repos:
-            feeds.append(Feed(chat.strip(), repos, tone))
+            feeds.append(Feed(chat.strip(), repos, tone, channel))
     return feeds
 
 
@@ -154,6 +163,16 @@ def change_lines(commits: list[dict]) -> list[str]:
     return out[-MAX_COMMITS:]
 
 
+def env_of(workflow_path: str, branch: str) -> str | None:
+    """test or prod for a deploy run: the workflow's file name when it says so, else the branch."""
+    name = workflow_path.rsplit("/", 1)[-1].lower()
+    if re.search(r"staging|preview|test", name):
+        return "test"
+    if re.search(r"prod", name):
+        return "prod"
+    return ENV_OF_BRANCH.get(branch)
+
+
 def only_invisible(files: list[dict]) -> bool:
     return bool(files) and len(files) < 300 and all(INVISIBLE.search(f.get("filename", "")) for f in files)
 
@@ -163,7 +182,7 @@ class DeployService(ReadyHandler):
         self.store = store
         self.settings = settings
         self.llm = llm
-        self._workflows: dict[str, tuple[float, list[int]]] = {}
+        self._workflows: dict[str, tuple[float, list[tuple[int, str]]]] = {}
 
     async def handle_ready(self, context) -> None:
         asyncio.create_task(self._loop(context.bot))
@@ -196,13 +215,13 @@ class DeployService(ReadyHandler):
             headers["Authorization"] = f"Bearer {token}"
         return httpx.AsyncClient(base_url="https://api.github.com", timeout=20, headers=headers)
 
-    async def deploy_workflows(self, gh, repo: str, now: float) -> list[int]:
+    async def deploy_workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
         cached = self._workflows.get(repo)
         if cached and now - cached[0] < WORKFLOWS_TTL:
             return cached[1]
         r = await gh.get(f"/repos/{repo}/actions/workflows", params={"per_page": 100})
         r.raise_for_status()
-        ids = [w["id"] for w in r.json().get("workflows", [])
+        ids = [(w["id"], w.get("path", "")) for w in r.json().get("workflows", [])
                if w.get("state") == "active" and w.get("path", "").rsplit("/", 1)[-1].lower().startswith("deploy")]
         self._workflows[repo] = (now, ids)
         if not ids:
@@ -210,17 +229,22 @@ class DeployService(ReadyHandler):
         return ids
 
     async def latest_deploys(self, gh, repo: str, now: float) -> dict[str, dict]:
-        """Branch → its newest successful deploy run, for the branches that are an environment."""
+        """Branch → its newest successful deploy run, for the branches that are an environment. A branch deployed to
+        an environment other than its usual one (main to staging) is keyed "branch:env", with run["env"] set."""
         latest: dict[str, dict] = {}
-        for wid in await self.deploy_workflows(gh, repo, now):
+        for wid, path in await self.deploy_workflows(gh, repo, now):
             r = await gh.get(f"/repos/{repo}/actions/workflows/{wid}/runs", params={"status": "success", "per_page": 20})
             r.raise_for_status()
             for run in r.json().get("workflow_runs", []):
                 b = run.get("head_branch") or ""
                 if run.get("event") not in ("push", "workflow_dispatch"):   # a pull request run only plans
                     continue
-                if b in ENV_OF_BRANCH and (b not in latest or run["created_at"] > latest[b]["created_at"]):
-                    latest[b] = run
+                env = env_of(path, b)
+                if env is None:
+                    continue
+                label = b if env == ENV_OF_BRANCH.get(b) else f"{b}:{env}"
+                if label not in latest or run["created_at"] > latest[label]["created_at"]:
+                    latest[label] = {**run, "env": env}
         return latest
 
     async def visible_commits(self, gh, repo: str, commits: list[dict]) -> list[dict]:
@@ -249,10 +273,11 @@ class DeployService(ReadyHandler):
         """Tell every deploy since the last look. Returns how many notes were posted (one per repo and branch)."""
         now = now if now is not None else time.time()
         feeds = parse_feeds(self.settings.deploy_feeds)
-        groups = await self.groups()
-        subscribers: dict[str, list[tuple[str, str]]] = {}   # repo → [(chat internal id, tone)]
+        await self.flush_whatsapp()
+        groups = await self.groups() if any(f.channel == "signal" for f in feeds) else {}
+        subscribers: dict[str, list[tuple[str, str]]] = {}   # repo → [(chat internal id or "wa:<name>", tone)]
         for f in feeds:
-            chat = self._resolve(groups, f.chat)
+            chat = WA_PREFIX + f.chat if f.channel == "whatsapp" else self._resolve(groups, f.chat)
             if not chat:
                 logger.warning("deploys: the bot is not in a group called %r", f.chat)
                 continue
@@ -266,7 +291,7 @@ class DeployService(ReadyHandler):
                 except httpx.HTTPError as e:
                     logger.warning("deploys: %s not read (%s)", repo, e)
                     continue
-                for branch in sorted(latest, key=lambda b: ENV_OF_BRANCH[b] != "test"):   # test before prod
+                for branch in sorted(latest, key=lambda b: latest[b]["env"] != "test"):   # test before prod
                     done += await self._branch(bot, gh, repo, branch, latest[branch], chats)
         return done
 
@@ -278,7 +303,7 @@ class DeployService(ReadyHandler):
             return 0
         if before == sha:
             return 0
-        env = ENV_OF_BRANCH[branch]
+        env = run.get("env") or ENV_OF_BRANCH[branch.split(":")[0]]
         r = await gh.get(f"/repos/{repo}/compare/{before}...{sha}")
         if r.status_code == 404:   # the old commit is gone (force push): start again from this deploy
             self.store.set_setting(key, sha)
@@ -317,6 +342,9 @@ class DeployService(ReadyHandler):
             text = notes.get(tone)
             if not text:   # nothing a person would notice
                 continue
+            if chat.startswith(WA_PREFIX):
+                posted_any |= await self.post_whatsapp(chat[len(WA_PREFIX):], text)
+                continue
             try:
                 posted = await bot.messages.send(SendMessage(text=text), chat)
             except Exception as e:
@@ -329,6 +357,44 @@ class DeployService(ReadyHandler):
         logger.info("deploys: %s %s %s -> %s %s", repo, branch, before[:7], sha[:7], "told" if posted_any else "nothing told")
         self.store.set_setting(key, sha)
         return posted_any
+
+    # ── WhatsApp ────────────────────────────────────────────────────────────
+
+    async def post_whatsapp(self, chat: str, text: str) -> int:
+        """1 when posted. ZapZap closed or logged out: the note waits in `deploy_wa_pending` for the next looks."""
+        try:
+            await whatsapp.send(chat, text, os.environ.get("WHATSAPP_CDP") or "http://127.0.0.1:9222",
+                                    os.environ.get("WHATSAPP_ACCOUNT", ""))
+            return 1
+        except Exception as e:
+            retry = getattr(e, "retry", True)
+            logger.warning("deploys: not posted in WhatsApp %r (%s)%s", chat, e, ", kept for later" if retry else "")
+            if retry:
+                pending = self._pending()
+                pending.append({"chat": chat, "text": text})
+                self.store.set_setting("deploy_wa_pending", json.dumps(pending[-PENDING_KEEP:], ensure_ascii=False))
+            return 0
+
+    def _pending(self) -> list[dict]:
+        try:
+            return json.loads(self.store.get_setting("deploy_wa_pending") or "[]")
+        except ValueError:
+            return []
+
+    async def flush_whatsapp(self) -> None:
+        """Send the notes that waited for ZapZap, oldest first; stop at the first that still cannot go."""
+        pending = self._pending()
+        while pending:
+            note = pending[0]
+            try:
+                await whatsapp.send(note["chat"], note["text"], os.environ.get("WHATSAPP_CDP") or "http://127.0.0.1:9222",
+                                    os.environ.get("WHATSAPP_ACCOUNT", ""))
+            except Exception as e:
+                if getattr(e, "retry", True):
+                    break
+                logger.warning("deploys: pending WhatsApp note maybe posted, dropped (%s)", e)
+            pending.pop(0)
+            self.store.set_setting("deploy_wa_pending", json.dumps(pending, ensure_ascii=False))
 
     async def write(self, project: str, env: str, changes: list[str], tone: str, promoted: bool) -> str | None:
         """The note with its header; "" when nothing is worth telling, None when the model did not answer."""

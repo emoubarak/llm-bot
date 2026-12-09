@@ -54,6 +54,7 @@ class GH:
         self.compares = {}  # "a...b" -> json
         self.files = {}     # commit sha -> its files (default: one source file)
         self.extra_runs = []
+        self.path = ".github/workflows/deploy.yml"
 
     async def __aenter__(self):
         return self
@@ -65,7 +66,7 @@ class GH:
         if path.endswith("/actions/workflows") and "/acme/app/" not in path:
             return Resp({"workflows": []})   # only app is deployed in these tests
         if path.endswith("/actions/workflows"):
-            return Resp({"workflows": [{"id": 1, "state": "active", "path": ".github/workflows/deploy.yml"},
+            return Resp({"workflows": [{"id": 1, "state": "active", "path": self.path},
                                        {"id": 2, "state": "active", "path": ".github/workflows/ci.yml"}]})
         if "/workflows/1/runs" in path:
             return Resp({"workflow_runs": self.extra_runs + [
@@ -271,3 +272,97 @@ def test_a_work_group_written_by_its_name_gets_no_patch_notes(tmp_path):
     s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/signal-bot",
                  deploy_feeds="Team: acme/app")
     assert ChangelogService(store, s, LLM()).targets({"team": PIK, PIK: PIK}) == [fun]
+
+
+# ── WhatsApp (2026-12-09: a project team talks on WhatsApp, and its main branch deploys staging) ──
+
+class WA:
+    def __init__(self, *outcomes):
+        self.outcomes, self.sent = list(outcomes), []
+
+    async def __call__(self, chat, text, cdp, account=""):
+        o = self.outcomes.pop(0) if self.outcomes else None
+        if isinstance(o, Exception):
+            raise o
+        self.sent.append((chat, text))
+
+
+def staged(tmp_path, monkeypatch, wa, *notes):
+    svc, gh = service(tmp_path, LLM(*notes), feeds="Crew: acme/app (whatsapp)")
+    gh.path = ".github/workflows/deploy-staging.yml"
+    monkeypatch.setattr(deploys.whatsapp, "send", wa)
+
+    async def no_signal():
+        raise AssertionError("a WhatsApp feed does not ask signal-cli")
+    svc.groups = no_signal
+    return svc, gh
+
+
+def push(gh, before, after):
+    gh.runs = {"main": after}
+    gh.compares[f"{before}...{after}"] = {"status": "ahead", "files": [{"filename": "src/a.ts"}],
+                                          "commits": [commit(after + "c", "feat: favourites on the home screen")]}
+
+
+def test_whatsapp_feed_and_staging_workflow_are_read():
+    f = parse_feeds("Crew: crewco/market (whatsapp)\nTeam: acme/app (satire)")
+    assert [(x.chat, x.repos, x.tone, x.channel) for x in f] == [
+        ("Crew", ["crewco/market"], "plain", "whatsapp"), ("Team", ["acme/app"], "satire", "signal")]
+    assert deploys.env_of(".github/workflows/deploy-staging-web.yml", "main") == "test"
+    assert deploys.env_of(".github/workflows/deploy.yml", "main") == "prod"
+    assert deploys.env_of(".github/workflows/deploy-prod.yml", "release") == "prod"
+    assert deploys.env_of(".github/workflows/deploy.yml", "feature/x") is None
+
+
+def test_a_main_to_staging_deploy_is_told_as_test_in_whatsapp(tmp_path, monkeypatch):
+    wa = WA()
+    svc, gh = staged(tmp_path, monkeypatch, wa, "• Les favoris sont sur l'accueil")
+    gh.runs = {"main": "m1"}
+    bot = Bot()
+    assert asyncio.run(svc.look(bot)) == 0
+    assert svc.store.get_setting("deploy:acme/app:main:test") == "m1"
+    push(gh, "m1", "m2")
+    assert asyncio.run(svc.look(bot)) == 1
+    assert wa.sent == [("Crew", "🧪 app · test\n• Les favoris sont sur l'accueil")] and not bot.sent
+    assert asyncio.run(svc.look(bot)) == 0 and len(wa.sent) == 1
+
+
+def test_zapzap_closed_keeps_the_note_for_a_later_look(tmp_path, monkeypatch):
+    from llmbot.whatsapp import WhatsAppError
+    wa = WA(WhatsAppError("ZapZap is not running"), WhatsAppError("ZapZap is not running"))
+    svc, gh = staged(tmp_path, monkeypatch, wa, "• Les favoris sont sur l'accueil")
+    gh.runs = {"main": "m1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    push(gh, "m1", "m2")
+    assert asyncio.run(svc.look(bot)) == 0 and not wa.sent
+    assert svc.store.get_setting("deploy:acme/app:main:test") == "m2"     # the deploy is not written twice
+    asyncio.run(svc.look(bot))                                            # still closed: it keeps waiting
+    assert not wa.sent and len(svc._pending()) == 1
+    asyncio.run(svc.look(bot))                                            # back: posted once
+    assert wa.sent == [("Crew", "🧪 app · test\n• Les favoris sont sur l'accueil")] and svc._pending() == []
+
+
+def test_a_note_maybe_posted_is_never_sent_again(tmp_path, monkeypatch):
+    from llmbot.whatsapp import WhatsAppError
+    wa = WA(WhatsAppError("sent but not seen in the chat", retry=False))
+    svc, gh = staged(tmp_path, monkeypatch, wa, "• Les favoris sont sur l'accueil")
+    gh.runs = {"main": "m1"}
+    asyncio.run(svc.look(Bot()))
+    push(gh, "m1", "m2")
+    asyncio.run(svc.look(Bot()))
+    assert svc._pending() == [] and not wa.sent
+
+
+def test_the_posting_account_comes_from_the_settings(tmp_path, monkeypatch):
+    got = {}
+
+    async def wa(chat, text, cdp, account=""):
+        got.update(chat=chat, account=account)
+    svc, gh = staged(tmp_path, monkeypatch, WA(), "• Les favoris sont sur l'accueil")
+    monkeypatch.setattr(deploys.whatsapp, "send", wa)
+    monkeypatch.setenv("WHATSAPP_ACCOUNT", "+33 7 00 00 00 00")
+    gh.runs = {"main": "m1"}
+    asyncio.run(svc.look(Bot()))
+    push(gh, "m1", "m2")
+    assert asyncio.run(svc.look(Bot())) == 1 and got == {"chat": "Crew", "account": "+33 7 00 00 00 00"}
