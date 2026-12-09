@@ -44,7 +44,9 @@ def _find_rows(name: str) -> str:
         const t=(s&&(s.getAttribute('title')||s.textContent)||f.textContent).replace(/^\\d+ unread messages?/,'');
         return {{r,t:t.replace(/[\\u202a\\u202c]/g,'').replace(/\\s+/g,' ').trim()}}}}).filter(Boolean);
       const ex=m.filter(x=>x.t.toLowerCase()===nom);
-      return ex.map(x=>{{const b=x.r.getBoundingClientRect();return {{t:x.t,x:b.x+b.width/2,y:b.y+b.height/2}}}})}})()"""
+      /* rank: how many named rows come before it, top to bottom (the arrow keys walk them in that order) */
+      const y=r=>r.getBoundingClientRect().y;
+      return ex.map(x=>({{t:x.t, rank:m.filter(o=>y(o.r)<y(x.r)).length}}))}})()"""
 
 
 class _CDP:
@@ -133,7 +135,11 @@ async def send(chat: str, text: str, cdp: str = "http://127.0.0.1:9222", account
             if not rows or len({r["t"] for r in rows}) != 1:
                 await c.key("Escape", "Escape", 27)
                 raise WhatsAppError(f"no single chat named {chat!r}")
-            await c.click(rows[0]["x"], rows[0]["y"])
+            # Keyboard, not a click: the page of an account ZapZap does not show has no layout to click on
+            for _ in range(rows[0]["rank"] + 1):
+                await c.key("ArrowDown", "ArrowDown", 40)
+                await asyncio.sleep(0.2)
+            await c.key("Enter", "Enter", 13)
             n = json.dumps(chat.lower())   # the header may drop a suffix of the list name, like "(You)"
             if not await c.wait(f"(t=>t.length>0&&({n}.includes(t)||t.includes({n})))(({TITLE}).toLowerCase())", 8):
                 raise WhatsAppError(f"the chat {chat!r} did not open")
@@ -153,7 +159,8 @@ async def send(chat: str, text: str, cdp: str = "http://127.0.0.1:9222", account
         await c.key("Enter", "Enter", 13)
         # WhatsApp turns "• " lines into a list: the bullet is not in the message text, so it is not looked for
         last = next((l for l in reversed(lines) if l.strip()), "")
-        target = json.dumps(re.sub(r"^[\s•*\-]+", "", last).strip()[:40])
+        # nor are emoji (images in the message): look for the text from its first letter, up to the next emoji
+        target = json.dumps(re.split(r"[^\w\s.,;:!?'’«»()/%+·-]", re.sub(r"^\W+", "", last))[0].strip()[:40])
         ok = await c.wait(f"""(()=>{{const m=[...document.querySelectorAll('#main [data-testid^="conv-msg-"]')].pop();
           return !!m && m.getAttribute('data-testid')!=={json.dumps(before)} && m.textContent.includes({target})
             && !!m.querySelector('[aria-label="You:"], [data-icon="tail-out"]')}})()""", 12)
