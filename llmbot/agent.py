@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from llmbot import checks, faces, meaning, prompts, reminders, runtime_config, stats, webtools
+from llmbot import checks, deploys, faces, meaning, prompts, reminders, runtime_config, stats, webtools
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.context import fmt_time, format_message
@@ -400,6 +400,17 @@ SEND_TO_GROUP_TOOL = {"type": "function", "function": {
         "message": {"type": "string", "description": "Optional text posted with the image in the group."},
     }},
 }}
+WHAT_CHANGED_TOOL = {"type": "function", "function": {
+    "name": "what_changed",
+    "description": "What was put online on the projects this group follows, over a period: each deploy (prod = the "
+                   "version clients use, test = the test version) with the changes it brought, and the new versions of "
+                   "the mobile apps. For \"what changed in prod this week?\", \"what's new on the site since Monday?\".",
+    "parameters": {"type": "object", "properties": {
+        "since_hours": {"type": "number", "description": "The period, in hours back from now (a week: 168). "
+                                                        "Work it out from the date and time you are given."},
+        "env": {"type": "string", "enum": ["prod", "test", "all"], "description": "Only prod, only test, or both (default)."},
+    }},
+}}
 GET_SPEND_TOOL = {"type": "function", "function": {
     "name": "get_spend",
     "description": "What the bot cost (today, 30 days).",
@@ -436,6 +447,8 @@ def tools_for(settings: Settings, req: "AgentRequest | None" = None) -> list[dic
         tools.append(GENERATE_IMAGE_TOOL)
     if settings.tool_enabled("get_spend"):
         tools.append(GET_SPEND_TOOL)
+    if getattr(req, "deploy_repos", None) and settings.tool_enabled("what_changed"):
+        tools.append(WHAT_CHANGED_TOOL)
     if settings.web_tools:
         tools.extend(t for t in webtools.TOOLS if settings.tool_enabled(t["function"]["name"]))
     if settings.gifs_enabled:
@@ -485,6 +498,7 @@ class AgentRequest:
     owner: bool = False      # written by OWNER_NUMBER
     private: bool = False    # a private chat, not a group
     groups: dict[str, str] = field(default_factory=dict)  # the owner's groups the bot is in: name -> chat id
+    deploy_repos: list[str] = field(default_factory=list)  # the repositories this chat follows (deploy feeds)
 
 
 class Agent:
@@ -494,6 +508,7 @@ class Agent:
         self.llm = llm
         self.registry = registry
         self.tz = tz
+        self._deploys: deploys.DeployService | None = None   # what_changed reads GitHub through it
 
     # ── prompt building ─────────────────────────────────────────────────────
 
@@ -532,6 +547,10 @@ class Agent:
                        "goes to that group, to keep the surprise: generate it, then call send_to_group, unless the "
                        "owner asks to see it here first. Also when the owner says to post something in a group. "
                        "Your reply here: a few words saying where it went;")
+        if WHAT_CHANGED_TOOL in tools_for(s, req):
+            can.append("- what_changed for what was put online on this group's projects (" + ", ".join(req.deploy_repos)
+                       + ") over a period: call it for any question about what changed, was deployed or is new, and "
+                       "answer only from what it returns, in plain words for the people who use the product;")
         if s.transcription_enabled:
             can.append("- voice notes are already transcribed (🎤 lines): if asked what a voice note says, quote it;")
         else:
@@ -1367,6 +1386,18 @@ class Agent:
                     f"{self.store.cost_since(day):.3f} $ in total. 30 days: "
                     f"{self.store.cost_since(month, req.chat_id):.3f} $ here, {self.store.cost_since(month):.3f} $ in total.")
 
+        if name == "what_changed":
+            if not req.deploy_repos:
+                return "This chat follows no project."
+            try:
+                hours = float(args.get("since_hours") or 168)
+            except (TypeError, ValueError):
+                hours = 168
+            env = args.get("env") if args.get("env") in ("prod", "test") else "all"
+            if self._deploys is None:
+                self._deploys = deploys.DeployService(self.store, self.settings, self.llm)
+            return await self._deploys.report(req.deploy_repos, hours, env=env, tz=self.tz)
+
         if self.settings.web_tools:
             out = await webtools.run(name, args, self.tz)
             if out is not None:
@@ -1392,6 +1423,8 @@ class Agent:
         return text
 
     async def run(self, req: AgentRequest, *, chat_model: str) -> AgentResult:
+        if self.store and not req.deploy_repos:
+            req.deploy_repos = deploys.repos_of(self.store, req.chat_id)
         images: dict[str, dict] = {}
         asked = req.thread[-1] if req.thread else None
         cls = length_class(asked.text if asked else "", with_image=bool(

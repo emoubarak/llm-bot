@@ -15,7 +15,12 @@ main goes to staging first, and to production by hand).
 
 What changed is the commits between the previous deploy of that branch and this one, read from the GitHub API with
 `GITHUB_TOKEN` (the repositories are private). Polling, not a webhook: the bot is only reachable on the tailnet, and
-the projects' workflows stay untouched. The first look at a branch only sets the marker, so no backlog is told."""
+the projects' workflows stay untouched. The first look at a branch only sets the marker, so no backlog is told.
+
+A mobile release (a successful run of a `release-android*` or `release-ios*` workflow whose jobs all ran and whose
+upload step names the production track or App Review: internal and TestFlight builds only reach testers) is told the
+same way, with what changed since the previous release. And in a group
+that follows deploys, the model can ask what was put online over a period (the `what_changed` tool, `report`)."""
 from __future__ import annotations
 
 import asyncio
@@ -27,6 +32,7 @@ import time
 import re
 import urllib.parse
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 import httpx
 from signalbot import ReadyHandler, SendMessage
@@ -46,12 +52,23 @@ PENDING_KEEP = 10
 NOTHING = "RIEN"
 ENV_OF_BRANCH = {"main": "prod", "master": "prod", "production": "prod", "prod": "prod",
                  "develop": "test", "dev": "test", "staging": "test", "test": "test"}
-HEADER = {"prod": "🚀", "test": "🧪"}
+HEADER = {"prod": "🚀", "test": "🧪", "android": "📱", "ios": "📱"}
+LABEL = {"android": "nouvelle version Android", "ios": "nouvelle version iOS"}
+WHERE = {"prod": "the production version, the one clients use", "test": "the test version",
+         "android": "a new version of the Android app, sent to Google Play (users get it once Google has reviewed it)",
+         "ios": "a new version of the iPhone app, sent to the App Store (users get it once Apple has reviewed it)"}
+RELEASE = re.compile(r"^release-(android|ios)", re.I)
+# The step that sends a build to users ("Upload to the Play production track"); a project whose pushes go to
+# "la voie internal" reaches testers only (measured 2026-12-11: 19 internal builds in a week)
+TO_USERS = re.compile(r"\b(upload|envoi|send|publish|submit|deliver)\w*\b.*\b(production|app review)\b", re.I)
+REPORT_MAX_HOURS = 24 * 90
 # Changes nobody using the product sees: a deploy made only of these is not told
 INVISIBLE = re.compile(r"(^|/)(docs?|tests?|__tests__|e2e|\.github|\.claude|\.vscode|\.agents|graphify-out)/|\.(md|txt)$|\.(test|spec)\.\w+$"
                        r"|(^|/)(\.gitignore|\.editorconfig|LICENSE|CLAUDE\.md|AGENTS\.md)$", re.I)
 _NOISE = re.compile(r"^(Merge (remote-tracking )?branch\b|Merge (pull request|branch) .* into |Co-Authored-By:|"
-                    r"Signed-off-by:|🤖 Generated)", re.I)
+                    r"Signed-off-by:|Claude-Session:|🤖 Generated)", re.I)
+# A commit the report leaves out by its title alone (the live notes check its files instead, one call per commit)
+_UNSEEN_TITLE = re.compile(r"^(docs?|tests?|ci|chore|style|build)\b[^:]{0,40}:", re.I)
 
 PLAIN = """You tell a small Signal group what was just put online on {project} ({where}). The people in the group run
 the project and use it every day; tell them what changes for them, in French, plain and short.
@@ -173,6 +190,23 @@ def env_of(workflow_path: str, branch: str) -> str | None:
     return ENV_OF_BRANCH.get(branch)
 
 
+def _file(path: str) -> str:
+    return path.rsplit("/", 1)[-1].lower()
+
+
+def _when(iso: str, tz=None) -> str:
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    return t.astimezone(tz or timezone.utc).strftime("%a %d/%m %H:%M")
+
+
+def repos_of(store: Store, chat_id: str) -> list[str]:
+    """The repositories a Signal chat follows, as the last look resolved them (empty: none)."""
+    try:
+        return list(json.loads(store.get_setting("deploy_chats") or "{}").get(chat_id) or [])
+    except (ValueError, AttributeError):
+        return []
+
+
 def only_invisible(files: list[dict]) -> bool:
     return bool(files) and len(files) < 300 and all(INVISIBLE.search(f.get("filename", "")) for f in files)
 
@@ -195,6 +229,8 @@ class DeployService(ReadyHandler):
                     await self.look(bot)
                 except Exception:
                     logger.exception("deploy look failed")
+            elif self.store.get_setting("deploy_chats") not in (None, "{}"):   # feeds removed: no more what_changed
+                self.store.set_setting("deploy_chats", "{}")
             await asyncio.sleep(POLL_SECONDS)
 
     # ── GitHub ──────────────────────────────────────────────────────────────
@@ -215,25 +251,32 @@ class DeployService(ReadyHandler):
             headers["Authorization"] = f"Bearer {token}"
         return httpx.AsyncClient(base_url="https://api.github.com", timeout=20, headers=headers)
 
-    async def deploy_workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
+    async def workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
+        """(id, path) of the repository's active workflows, read once an hour."""
         cached = self._workflows.get(repo)
         if cached and now - cached[0] < WORKFLOWS_TTL:
             return cached[1]
         r = await gh.get(f"/repos/{repo}/actions/workflows", params={"per_page": 100})
         r.raise_for_status()
-        ids = [(w["id"], w.get("path", "")) for w in r.json().get("workflows", [])
-               if w.get("state") == "active" and w.get("path", "").rsplit("/", 1)[-1].lower().startswith("deploy")]
+        ids = [(w["id"], w.get("path", "")) for w in r.json().get("workflows", []) if w.get("state") == "active"]
         self._workflows[repo] = (now, ids)
-        if not ids:
+        if not any(_file(p).startswith("deploy") for _, p in ids):
             logger.warning("deploys: %s has no deploy* workflow", repo)
         return ids
 
-    async def latest_deploys(self, gh, repo: str, now: float) -> dict[str, dict]:
-        """Branch → its newest successful deploy run, for the branches that are an environment. A branch deployed to
-        an environment other than its usual one (main to staging) is keyed "branch:env", with run["env"] set."""
-        latest: dict[str, dict] = {}
+    async def deploy_workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
+        return [(i, p) for i, p in await self.workflows(gh, repo, now) if _file(p).startswith("deploy")]
+
+    async def release_workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
+        return [(i, p) for i, p in await self.workflows(gh, repo, now) if RELEASE.match(_file(p))]
+
+    async def deploy_runs(self, gh, repo: str, now: float, per_page: int = 20) -> dict[str, list[dict]]:
+        """Branch → its successful deploy runs, oldest first, for the branches that are an environment. A branch
+        deployed to an environment other than its usual one (main to staging) is keyed "branch:env"; run["env"] is set."""
+        runs: dict[str, list[dict]] = {}
         for wid, path in await self.deploy_workflows(gh, repo, now):
-            r = await gh.get(f"/repos/{repo}/actions/workflows/{wid}/runs", params={"status": "success", "per_page": 20})
+            r = await gh.get(f"/repos/{repo}/actions/workflows/{wid}/runs",
+                             params={"status": "success", "per_page": per_page})
             r.raise_for_status()
             for run in r.json().get("workflow_runs", []):
                 b = run.get("head_branch") or ""
@@ -243,9 +286,32 @@ class DeployService(ReadyHandler):
                 if env is None:
                     continue
                 label = b if env == ENV_OF_BRANCH.get(b) else f"{b}:{env}"
-                if label not in latest or run["created_at"] > latest[label]["created_at"]:
-                    latest[label] = {**run, "env": env}
-        return latest
+                runs.setdefault(label, []).append({**run, "env": env})
+        for rs in runs.values():
+            rs.sort(key=lambda run: run["created_at"])
+        return runs
+
+    async def latest_deploys(self, gh, repo: str, now: float) -> dict[str, dict]:
+        """Branch → its newest successful deploy run (see deploy_runs)."""
+        return {label: rs[-1] for label, rs in (await self.deploy_runs(gh, repo, now)).items()}
+
+    async def release_runs(self, gh, repo: str, wid: int, per_page: int = 10) -> list[dict]:
+        """A release workflow's successful runs, oldest first (pull request runs left out)."""
+        r = await gh.get(f"/repos/{repo}/actions/workflows/{wid}/runs", params={"status": "success", "per_page": per_page})
+        r.raise_for_status()
+        return sorted((run for run in r.json().get("workflow_runs", [])
+                       if not str(run.get("event", "")).startswith("pull_request")), key=lambda run: run["id"])
+
+    async def shipped(self, gh, repo: str, run: dict) -> bool:
+        """A release run reached users when every job ran and succeeded (a skipped upload job sent nothing) and a
+        successful step sends to production (an internal or TestFlight build only reaches testers)."""
+        r = await gh.get(f"/repos/{repo}/actions/runs/{run['id']}/jobs", params={"per_page": 50})
+        if r.status_code != 200:
+            return False
+        jobs = r.json().get("jobs") or []
+        return (bool(jobs) and all(j.get("conclusion") == "success" for j in jobs)
+                and any(st.get("conclusion") == "success" and TO_USERS.search(st.get("name") or "")
+                        for j in jobs for st in j.get("steps") or []))
 
     async def visible_commits(self, gh, repo: str, commits: list[dict]) -> list[dict]:
         """The commits that touch something a person could see: one made only of docs, tests or the developers'
@@ -283,6 +349,7 @@ class DeployService(ReadyHandler):
                 continue
             for repo in f.repos:
                 subscribers.setdefault(repo, []).append((chat, f.tone))
+        self.save_chats(subscribers)
         done = 0
         for repo, chats in subscribers.items():
             async with self._client(repo) as gh:
@@ -293,7 +360,126 @@ class DeployService(ReadyHandler):
                     continue
                 for branch in sorted(latest, key=lambda b: latest[b]["env"] != "test"):   # test before prod
                     done += await self._branch(bot, gh, repo, branch, latest[branch], chats)
+                try:
+                    for wid, path in await self.release_workflows(gh, repo, now):
+                        done += await self._release(bot, gh, repo, wid, path, chats)
+                except httpx.HTTPError as e:
+                    logger.warning("deploys: %s releases not read (%s)", repo, e)
         return done
+
+    def save_chats(self, subscribers: dict[str, list[tuple[str, str]]]) -> None:
+        """Signal chat → the repositories it follows, for the what_changed tool (only those chats, only those repos)."""
+        chats: dict[str, list[str]] = {}
+        for repo, subs in subscribers.items():
+            for chat, _ in subs:
+                if not chat.startswith(WA_PREFIX):
+                    chats.setdefault(chat, []).append(repo)
+        text = json.dumps(chats, sort_keys=True)
+        if self.store.get_setting("deploy_chats") != text:
+            self.store.set_setting("deploy_chats", text)
+
+    async def _release(self, bot, gh, repo: str, wid: int, path: str, chats: list[tuple[str, str]]) -> int:
+        """Tell a new release of a mobile app. The marker is "<newest run id seen> <commit of the last release>"."""
+        key = f"release:{repo}:{path}"
+        platform = RELEASE.match(_file(path)).group(1).lower()
+        runs = await self.release_runs(gh, repo, wid)
+        if not runs:
+            return 0
+        newest, mark = runs[-1], self.store.get_setting(key)
+        if mark is None:   # first look: from now on, not the backlog
+            self.store.set_setting(key, f"{newest['id']} {newest['head_sha']}")
+            return 0
+        last_id, _, last_sha = mark.partition(" ")
+        new = [run for run in runs if run["id"] > int(last_id or 0)]
+        if not new:
+            return 0
+        release = None
+        for run in reversed(new):
+            if await self.shipped(gh, repo, run):
+                release = run
+                break
+        if release is None:   # runs that decided not to ship (no app change): nothing new for users
+            self.store.set_setting(key, f"{newest['id']} {last_sha}")
+            return 0
+        sha = release["head_sha"]
+        changes: list[str] = []
+        if last_sha and last_sha != sha:
+            r = await gh.get(f"/repos/{repo}/compare/{last_sha}...{sha}")
+            if r.status_code == 200 and r.json().get("status") in ("ahead", "diverged"):
+                changes = change_lines(await self.visible_commits(gh, repo, r.json().get("commits") or []))
+        if not changes:   # the same code built again, or nothing a person sees
+            logger.info("deploys: %s %s release %s, nothing to tell", repo, platform, sha[:7])
+            self.store.set_setting(key, f"{newest['id']} {sha}")
+            return 0
+        name = repo.split("/", 1)[1]
+        notes = {}
+        for tone in sorted({t for _, t in chats}):
+            text = await self.write(name, platform, changes, tone, False)
+            if text is None:   # the model did not answer: the next look tries again
+                logger.warning("deploys: %s %s release left for the next look", repo, platform)
+                return 0
+            notes[tone] = text
+        posted = await self._post(bot, repo, platform, chats, notes)
+        logger.info("deploys: %s %s release %s -> %s %s", repo, platform, (last_sha or "?")[:7], sha[:7],
+                    "told" if posted else "nothing told")
+        self.store.set_setting(key, f"{newest['id']} {sha}")
+        return posted
+
+    # ── what changed over a period (the what_changed tool) ──────────────────
+
+    async def report(self, repos: list[str], hours: float, env: str = "all", tz=None, now: float | None = None) -> str:
+        """What was put online on these repositories over the last `hours`: per environment, the deploys and the
+        changes they brought; then the app releases. Text for the model."""
+        now = now if now is not None else time.time()
+        hours = max(1.0, min(float(hours), REPORT_MAX_HOURS))
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - hours * 3600))
+        parts = []
+        for repo in repos:
+            async with self._client(repo) as gh:
+                try:
+                    parts.extend(await self._report_repo(gh, repo, since, env, tz, now))
+                except httpx.HTTPError as e:
+                    parts.append(f"{repo}: could not be read ({type(e).__name__})")
+        period = f"the last {hours:g} hours" if hours < 48 else f"the last {hours / 24:g} days"
+        if not parts:
+            return f"Nothing was put online on {', '.join(repos)} in {period}."
+        return f"Put online in {period} (dates in group time):\n\n" + "\n\n".join(parts)
+
+    async def _report_repo(self, gh, repo: str, since: str, env: str, tz, now: float) -> list[str]:
+        out = []
+        runs = await self.deploy_runs(gh, repo, now, per_page=100)
+        for label in sorted(runs, key=lambda b: runs[b][-1]["env"] != "prod"):   # prod first
+            rs = runs[label]
+            where = rs[-1]["env"]
+            if env in ("prod", "test") and where != env:
+                continue
+            inside = [run for run in rs if run["created_at"] >= since]
+            if not inside:
+                continue
+            head = inside[-1]["head_sha"]
+            before = [run for run in rs if run["created_at"] < since]
+            commits = None
+            if before:
+                r = await gh.get(f"/repos/{repo}/compare/{before[-1]['head_sha']}...{head}")
+                if r.status_code == 200:
+                    commits = r.json().get("commits") or []
+            if commits is None:   # no deploy before the period in the runs read: the commits of the period
+                r = await gh.get(f"/repos/{repo}/commits", params={"sha": head, "since": since, "per_page": 100})
+                commits = list(reversed(r.json())) if r.status_code == 200 and isinstance(r.json(), list) else []
+            lines = [line for line in change_lines(commits) if not _UNSEEN_TITLE.match(line)]
+            dates = ", ".join(_when(run["created_at"], tz) for run in inside[-5:])
+            out.append(f"{repo} · {where} ({label.split(':')[0]}): {len(inside)} deploy(s), on {dates}\n"
+                       + ("\n".join(f"- {line}" for line in lines) or "- (no change listed)"))
+        if env in ("all", "prod"):
+            for wid, path in await self.release_workflows(gh, repo, now):
+                platform = RELEASE.match(_file(path)).group(1).lower()
+                shipped = [run for run in await self.release_runs(gh, repo, wid, per_page=30)
+                           if run["created_at"] >= since and await self.shipped(gh, repo, run)]
+                if shipped:
+                    store = "Google Play" if platform == "android" else "the App Store"
+                    out.append(f"{repo} · {'Android' if platform == 'android' else 'iOS'} app: {len(shipped)} new "
+                               f"version(s) sent to {store}, the last on {_when(shipped[-1]['created_at'], tz)}")
+        return out
 
     async def _branch(self, bot, gh, repo: str, branch: str, run: dict, chats: list[tuple[str, str]]) -> int:
         key = f"deploy:{repo}:{branch}"
@@ -337,6 +523,13 @@ class DeployService(ReadyHandler):
             if env == "test":
                 seen.update(c["sha"] for c in commits)
                 self.store.set_setting(f"deploy_seen:{repo}", " ".join(list(seen)[-SEEN_KEEP:]))
+        posted_any = await self._post(bot, repo, branch, chats, notes)
+        logger.info("deploys: %s %s %s -> %s %s", repo, branch, before[:7], sha[:7], "told" if posted_any else "nothing told")
+        self.store.set_setting(key, sha)
+        return posted_any
+
+    async def _post(self, bot, repo: str, what: str, chats: list[tuple[str, str]], notes: dict[str, str]) -> int:
+        """Post each chat its note (by tone). 1 when at least one went out."""
         posted_any = 0
         for chat, tone in chats:
             text = notes.get(tone)
@@ -348,14 +541,12 @@ class DeployService(ReadyHandler):
             try:
                 posted = await bot.messages.send(SendMessage(text=text), chat)
             except Exception as e:
-                logger.warning("deploys: %s %s not posted in a chat (%s)", repo, branch, type(e).__name__)
+                logger.warning("deploys: %s %s not posted in a chat (%s)", repo, what, type(e).__name__)
                 continue
             posted_any = 1
             if getattr(posted, "timestamp", None):
                 self.store.add(StoredMessage(chat_id=chat, ts=int(posted.timestamp), author_id=self.settings.phone_number,
                                              author_name=self.settings.bot_name, kind=KIND_BOT, text=text))
-        logger.info("deploys: %s %s %s -> %s %s", repo, branch, before[:7], sha[:7], "told" if posted_any else "nothing told")
-        self.store.set_setting(key, sha)
         return posted_any
 
     # ── WhatsApp ────────────────────────────────────────────────────────────
@@ -398,8 +589,7 @@ class DeployService(ReadyHandler):
 
     async def write(self, project: str, env: str, changes: list[str], tone: str, promoted: bool) -> str | None:
         """The note with its header; "" when nothing is worth telling, None when the model did not answer."""
-        where = "the production version, the one clients use" if env == "prod" else "the test version"
-        fill = dict(project=project, where=where, nothing=NOTHING, promoted=PROMOTED if promoted else "",
+        fill = dict(project=project, where=WHERE[env], nothing=NOTHING, promoted=PROMOTED if promoted else "",
                     personality=(self.settings.personality or prompts.PERSONALITY).strip())
         system = (SATIRE if tone == "satire" else PLAIN).format(**fill)
         try:
@@ -417,4 +607,4 @@ class DeployService(ReadyHandler):
         text = re.sub(r"[ \t]*—[ \t]*", ", ", text)
         text = re.sub(r"^\s*[-*]\s+", "• ", text, flags=re.M)
         text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-        return f"{HEADER[env]} {project} · {env}\n{text}"
+        return f"{HEADER[env]} {project} · {LABEL.get(env, env)}\n{text}"

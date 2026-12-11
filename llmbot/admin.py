@@ -78,6 +78,7 @@ TOOL_INFO = {
     "remember_who": ("Remember who is who", "When someone says who somebody is (\u201cOT is Oscar\u201d), adds it to the People list of the Behavior page.", "Conversation"),
     "remember_face": ("Photos of people", "The owner sends a photo and says who it is: the bot keeps it and uses it for that person's face in images and memes. The photos go to the image model like any edited photo.", "Images"),
     "send_to_group": ("Post in a group from private", "The owner asks in private for a meme or an image about people of a group: the bot posts it in that group and answers in private, so the group does not see it coming.", "Images"),
+    "what_changed": ("What changed in prod", "In a group that follows deploys, answers \u201cwhat changed in prod this week?\u201d from the project's deploys and app releases on GitHub.", "Utilities"),
     "get_spend": ("Bot cost", "Says how much the bot has cost today and over 30 days.", "Utilities"),
 }
 ALWAYS_ON = ("get_history", "Reread the history", "Finds what was said earlier in the group.", "Utilities")
@@ -256,6 +257,8 @@ class AdminService:
                     reason = "Pick an image model under Provider."
                 elif name == "send_gif":
                     reason = "The Klipy key is missing."
+                elif name == "what_changed":
+                    reason = "Only in the groups listed under Deploy updates."
                 elif name in {t["function"]["name"] for t in webtools.TOOLS} | {"make_meme"}:
                     reason = "Web tools are switched off (master switch)."
             out.append({"name": name, "label": label, "help": help_, "group": group, "enabled": wanted,

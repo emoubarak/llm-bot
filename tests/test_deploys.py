@@ -366,3 +366,105 @@ def test_the_posting_account_comes_from_the_settings(tmp_path, monkeypatch):
     asyncio.run(svc.look(Bot()))
     push(gh, "m1", "m2")
     assert asyncio.run(svc.look(Bot())) == 1 and got == {"chat": "Crew", "account": "+33 7 00 00 00 00"}
+
+
+# ── mobile releases and what_changed (#24) ──────────────────────────────────
+
+class ReleaseGH(GH):
+    """Adds a release-android workflow (id 3): its successful runs and the jobs of each run."""
+
+    def __init__(self):
+        super().__init__()
+        self.releases = []   # (run id, sha, created_at)
+        self.jobs = {}       # run id -> [conclusion, ...] (default: all success)
+        self.commit_list = []
+        self.steps = {}      # run id -> name of its upload step
+
+    async def get(self, path, params=None):
+        if path.endswith("/actions/workflows") and "/acme/app/" in path:
+            return Resp({"workflows": [{"id": 1, "state": "active", "path": self.path},
+                                       {"id": 3, "state": "active", "path": ".github/workflows/release-android.yml"}]})
+        if "/workflows/3/runs" in path:
+            return Resp({"workflow_runs": [{"id": i, "head_sha": s, "head_branch": "main", "event": "workflow_run",
+                                            "created_at": t} for i, s, t in self.releases]})
+        if path.endswith("/jobs"):
+            rid = int(path.split("/runs/")[1].split("/")[0])
+            return Resp({"jobs": [{"conclusion": c, "steps": [{"name": step, "conclusion": c}]}
+                                  for c, step in zip(self.jobs.get(rid, ["success", "success"]),
+                                                     ["Preflight", self.steps.get(rid, "Upload to the Play production track")])]})
+        if path.endswith("/commits"):
+            return Resp(self.commit_list)
+        return await super().get(path, params)
+
+
+def release_service(tmp_path, llm):
+    svc, _ = service(tmp_path, llm)
+    gh = ReleaseGH()
+    svc._client = lambda repo="": gh
+    return svc, gh
+
+
+def test_an_android_release_is_told_once_never_the_backlog(tmp_path):
+    svc, gh = release_service(tmp_path, LLM("• Le scan des tickets marche hors ligne"))
+    gh.runs = {"main": "m1"}
+    gh.releases = [(10, "r0", "2026-11-29T10:00:00Z"), (11, "r1", "2026-11-30T10:00:00Z")]
+    bot = Bot()
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent                     # the backlog is not told
+    assert svc.store.get_setting("release:acme/app:.github/workflows/release-android.yml") == "11 r1"
+
+    gh.releases.append((12, "r2", "2026-12-01T10:00:00Z"))
+    gh.jobs[12] = ["success", "skipped"]                                          # decided not to ship
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent and not svc.llm.calls
+    assert svc.store.get_setting("release:acme/app:.github/workflows/release-android.yml") == "12 r1"
+
+    gh.releases.append((13, "r3", "2026-12-02T10:00:00Z"))
+    gh.steps[13] = "Envoi sur la voie internal (Fastlane)"                       # testers only
+    assert not deploys.TO_USERS.search("Build web (base de production, version Google Play)")
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent
+    gh.releases.append((14, "r3", "2026-12-02T11:00:00Z"))
+    gh.compares["r1...r3"] = {"status": "ahead", "commits": [commit("c1", "feat(scan): offline receipts")]}
+    assert asyncio.run(svc.look(bot)) == 1                                        # r1...r3: since the last one users got
+    assert bot.sent == [(PIK, "📱 app · nouvelle version Android\n• Le scan des tickets marche hors ligne")]
+    assert "Google Play" in svc.llm.calls[0]["messages"][0]["content"]
+    assert "offline receipts" in svc.llm.calls[0]["messages"][1]["content"]
+    assert asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 1               # told once
+
+
+def test_the_chats_that_follow_deploys_are_saved_for_the_tool(tmp_path):
+    svc, gh = service(tmp_path, LLM())
+    asyncio.run(svc.look(Bot()))
+    assert deploys.repos_of(svc.store, PIK) == ["acme/app"]
+    assert deploys.repos_of(svc.store, AGENCY) == ["acme/agency"]
+    assert deploys.repos_of(svc.store, "another chat") == []
+
+
+def test_what_changed_reads_the_period_only(tmp_path):
+    svc, gh = release_service(tmp_path, LLM())
+    gh.runs = {}
+    gh.extra_runs = [{"head_branch": "main", "head_sha": s, "event": "push", "created_at": t}
+                     for s, t in [("m0", "2026-11-20T10:00:00Z"), ("m1", "2026-12-08T10:00:00Z"),
+                                  ("m2", "2026-12-10T10:00:00Z")]] + [
+        {"head_branch": "develop", "head_sha": "d1", "event": "push", "created_at": "2026-12-09T10:00:00Z"}]
+    gh.compares["m0...m2"] = {"status": "ahead", "commits": [commit("c1", "feat: invoices in PDF"),
+                                                             commit("c2", "fix: login on Safari")]}
+    gh.commit_list = [commit("t1", "feat: new onboarding")]   # develop: no deploy before the period, its commits
+    gh.releases = [(20, "r1", "2026-12-10T12:00:00Z"), (21, "r2", "2026-12-01T12:00:00Z")]
+    now = time.mktime(time.strptime("2026-12-11 10:00", "%Y-%m-%d %H:%M")) - time.timezone
+    text = asyncio.run(svc.report(["acme/app"], 7 * 24, now=now))
+    assert "acme/app · prod (main): 2 deploy(s)" in text and "- feat: invoices in PDF" in text
+    assert "- fix: login on Safari" in text
+    assert "acme/app · test (develop): 1 deploy(s)" in text and "new onboarding" in text
+    assert "Android app: 1 new version(s) sent to Google Play" in text           # the 01/12 one is before the week
+    prod = asyncio.run(svc.report(["acme/app"], 7 * 24, env="prod", now=now))
+    assert "test (develop)" not in prod and "prod (main)" in prod
+    assert "Nothing was put online" in asyncio.run(svc.report(["acme/app"], 1, now=now))
+
+
+def test_the_tool_is_offered_only_in_a_chat_that_follows_deploys(tmp_path):
+    from llmbot.agent import tools_for
+    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k")
+    names = lambda req: [t["function"]["name"] for t in tools_for(s, req)]
+    assert "what_changed" not in names(SimpleNamespace(deploy_repos=[]))
+    assert "what_changed" in names(SimpleNamespace(deploy_repos=["acme/app"]))
+    off = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", disabled_tools=frozenset({"what_changed"}))
+    assert "what_changed" not in [t["function"]["name"] for t in tools_for(off, SimpleNamespace(deploy_repos=["acme/app"]))]
