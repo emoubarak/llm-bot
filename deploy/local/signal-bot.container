@@ -11,8 +11,8 @@ Image=localhost/signal-bot:latest
 # Réseau hôte, comme Kuma : le bot parle à llama-swap (127.0.0.1:8089) et à Kuma (127.0.0.1:3001), qui
 # n'écoutent que sur la boucle locale de la machine.
 Network=host
-# Clés et mots de passe : hors du dépôt (dossier signal-bot-secrets, droits 600).
-EnvironmentFile=%h/repos/emoubarak/signal-bot/signal-bot-secrets/bot.env
+# Clés et mots de passe : hors du dépôt (~/.config/signal-bot, dossier en 700, fichier en 600).
+EnvironmentFile=%h/.config/signal-bot/bot.env
 Environment=SIGNAL_SERVICE=127.0.0.1:8086
 Environment=DATA_DIR=/app/data
 Environment=TZ=Europe/Paris
