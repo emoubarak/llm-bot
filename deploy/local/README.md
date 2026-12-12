@@ -21,6 +21,7 @@ Sur un déploiement déjà en place, à faire une fois, après la mise à jour d
 
     mkdir -p ~/.config/signal-bot && chmod 700 ~/.config/signal-bot
     mv <ancien emplacement>/bot.env ~/.config/signal-bot/bot.env
+    ln -s ~/.config/signal-bot/bot.env <ancien emplacement>/bot.env   # un retour à l'ancienne version le retrouve
     cp deploy/local/*.container ~/.config/containers/systemd/   # la copie installée de l'unité
     systemctl --user daemon-reload
     # au prochain passage du minuteur : journalctl --user -u signal-bot-update -n 20 puis systemctl --user status signal-bot
@@ -29,4 +30,6 @@ Sur un déploiement déjà en place, à faire une fois, après la mise à jour d
 - Page d'administration : `https://<machine>.<tailnet>.ts.net:8450` (mot de passe : `ADMIN_TOKEN` de `bot.env`).
 - Sauvegarde : `podman volume export signal-data > signal-data.tar` (le compte Signal lié) et `signal-bot-data`
   (la base du bot). Sans `signal-data`, il faut relier l'appareil.
-- Le minuteur applique chaque push sur `main` (voir `update.sh` : retour arrière automatique).
+- Le minuteur applique chaque push sur `main` (voir `update.sh` : retour arrière automatique). Si la nouvelle unité demande un
+  fichier de réglages absent, il ne touche pas au bot, écrit les commandes à lancer dans
+  `journalctl --user -u signal-bot-update` et réessaie toutes les 5 minutes.
