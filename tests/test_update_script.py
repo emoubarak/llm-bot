@@ -26,6 +26,7 @@ case "$2 $unit" in
     f=$(sed -n 's/^EnvironmentFile=//p' "$HOME/loaded" | sed "s|%h|$HOME|")
     if [ -r "$f" ] && ! [ -e "$SIGNAL_BOT_SRC/broken" ]; then echo active; else echo failed; fi > "$HOME/state" ;;
   is-active*) cat "$HOME/state" ;;
+  "show signal-rest.service") grep -q "^Image=loop" "$HOME/rest-running" && echo 7 || echo 0 ;;
   show*) echo 0 ;;
 esac
 """
@@ -200,3 +201,10 @@ def test_image_that_cannot_be_downloaded_changes_nothing_and_is_retried(dep):
     assert not {RESTART_REST, RESTART_BOT, "podman build"} & set(calls)
     (dep.home / "offline").unlink()
     assert dep.update()[0] == 0 and dep.head == new
+
+
+def test_signal_rest_that_restarts_in_a_loop_is_rolled_back(dep):
+    dep.commit("old.env", rest="Image=loop\n")    # it answers once, then keeps restarting
+    code, out, _ = dep.update()
+    assert code == 1 and "rollback ok" in out.strip().splitlines()[-1]
+    assert "Image=old-image" in dep.rest

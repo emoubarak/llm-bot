@@ -62,6 +62,8 @@ RELEASE = re.compile(r"^release-(android|ios)", re.I)
 # "la voie internal" reaches testers only (measured 2026-12-11: 19 internal builds in a week)
 TO_USERS = re.compile(r"\b(upload|envoi|send|publish|submit|deliver)\w*\b.*\b(production|app review)\b", re.I)
 REPORT_MAX_HOURS = 24 * 90
+REPORT_LINES = 150         # changes listed per environment in a report: the newest MAX_COMMITS with their text, then titles
+RUN_PAGES = 10             # pages of 100 runs read at most for a report (GitHub serves 1000)
 # Changes nobody using the product sees: a deploy made only of these is not told
 INVISIBLE = re.compile(r"(^|/)(docs?|tests?|__tests__|e2e|\.github|\.claude|\.vscode|\.agents|graphify-out)/|\.(md|txt)$|\.(test|spec)\.\w+$"
                        r"|(^|/)(\.gitignore|\.editorconfig|LICENSE|CLAUDE\.md|AGENTS\.md)$", re.I)
@@ -156,8 +158,8 @@ def resolve(groups: dict[str, str], chat: str) -> str | None:
     return groups.get(chat) or groups.get(chat.lower()) or (internal_id(chat) if chat.startswith("group.") else None)
 
 
-def change_lines(commits: list[dict]) -> list[str]:
-    """What each commit says, without the merge plumbing: a pull request's merge keeps its title."""
+def change_lines(commits: list[dict], limit: int | None = MAX_COMMITS) -> list[str]:
+    """What each commit says, without the merge plumbing: a pull request's merge keeps its title. The newest `limit`."""
     out = []
     for c in commits:
         msg = (c.get("commit") or {}).get("message") or ""
@@ -177,7 +179,7 @@ def change_lines(commits: list[dict]) -> list[str]:
         text = head + (("\n  " + " ".join(body))[:400] if body else "")
         if text not in out:
             out.append(text)
-    return out[-MAX_COMMITS:]
+    return out[-limit:] if limit else out
 
 
 def env_of(workflow_path: str, branch: str) -> str | None:
@@ -270,15 +272,25 @@ class DeployService(ReadyHandler):
     async def release_workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
         return [(i, p) for i, p in await self.workflows(gh, repo, now) if RELEASE.match(_file(p))]
 
-    async def deploy_runs(self, gh, repo: str, now: float, per_page: int = 20) -> dict[str, list[dict]]:
+    async def _runs(self, gh, repo: str, wid: int, per_page: int, since: str | None = None) -> list[dict]:
+        """A workflow's successful runs, newest first; with `since`, as many pages as it takes to go past that date."""
+        out: list[dict] = []
+        for page in range(1, (RUN_PAGES if since else 1) + 1):
+            r = await gh.get(f"/repos/{repo}/actions/workflows/{wid}/runs",
+                             params={"status": "success", "per_page": per_page, "page": page})
+            r.raise_for_status()
+            got = r.json().get("workflow_runs", [])
+            out += got
+            if len(got) < per_page or (since and min(run["created_at"] for run in got) < since):
+                break
+        return out
+
+    async def deploy_runs(self, gh, repo: str, now: float, since: str | None = None) -> dict[str, list[dict]]:
         """Branch → its successful deploy runs, oldest first, for the branches that are an environment. A branch
         deployed to an environment other than its usual one (main to staging) is keyed "branch:env"; run["env"] is set."""
         runs: dict[str, list[dict]] = {}
         for wid, path in await self.deploy_workflows(gh, repo, now):
-            r = await gh.get(f"/repos/{repo}/actions/workflows/{wid}/runs",
-                             params={"status": "success", "per_page": per_page})
-            r.raise_for_status()
-            for run in r.json().get("workflow_runs", []):
+            for run in await self._runs(gh, repo, wid, 100 if since else 20, since):
                 b = run.get("head_branch") or ""
                 if run.get("event") not in ("push", "workflow_dispatch"):   # a pull request run only plans
                     continue
@@ -295,19 +307,18 @@ class DeployService(ReadyHandler):
         """Branch → its newest successful deploy run (see deploy_runs)."""
         return {label: rs[-1] for label, rs in (await self.deploy_runs(gh, repo, now)).items()}
 
-    async def release_runs(self, gh, repo: str, wid: int, per_page: int = 10) -> list[dict]:
+    async def release_runs(self, gh, repo: str, wid: int, since: str | None = None) -> list[dict]:
         """A release workflow's successful runs, oldest first (pull request runs left out)."""
-        r = await gh.get(f"/repos/{repo}/actions/workflows/{wid}/runs", params={"status": "success", "per_page": per_page})
-        r.raise_for_status()
-        return sorted((run for run in r.json().get("workflow_runs", [])
+        return sorted((run for run in await self._runs(gh, repo, wid, 100 if since else 10, since)
                        if not str(run.get("event", "")).startswith("pull_request")), key=lambda run: run["id"])
 
     async def shipped(self, gh, repo: str, run: dict) -> bool:
         """A release run reached users when every job ran and succeeded (a skipped upload job sent nothing) and a
         successful step sends to production (an internal or TestFlight build only reaches testers)."""
         r = await gh.get(f"/repos/{repo}/actions/runs/{run['id']}/jobs", params={"per_page": 50})
-        if r.status_code != 200:
+        if r.status_code == 404:   # the run was deleted
             return False
+        r.raise_for_status()       # GitHub in trouble: the marker stays, the next look tries again
         jobs = r.json().get("jobs") or []
         return (bool(jobs) and all(j.get("conclusion") == "success" for j in jobs)
                 and any(st.get("conclusion") == "success" and TO_USERS.search(st.get("name") or "")
@@ -405,6 +416,8 @@ class DeployService(ReadyHandler):
         changes: list[str] = []
         if last_sha and last_sha != sha:
             r = await gh.get(f"/repos/{repo}/compare/{last_sha}...{sha}")
+            if r.status_code != 404:   # 404: the old commit is gone (force push), start again from this release
+                r.raise_for_status()
             if r.status_code == 200 and r.json().get("status") in ("ahead", "diverged"):
                 changes = change_lines(await self.visible_commits(gh, repo, r.json().get("commits") or []))
         if not changes:   # the same code built again, or nothing a person sees
@@ -447,7 +460,7 @@ class DeployService(ReadyHandler):
 
     async def _report_repo(self, gh, repo: str, since: str, env: str, tz, now: float) -> list[str]:
         out = []
-        runs = await self.deploy_runs(gh, repo, now, per_page=100)
+        runs = await self.deploy_runs(gh, repo, now, since=since)
         for label in sorted(runs, key=lambda b: runs[b][-1]["env"] != "prod"):   # prod first
             rs = runs[label]
             where = rs[-1]["env"]
@@ -458,27 +471,51 @@ class DeployService(ReadyHandler):
                 continue
             head = inside[-1]["head_sha"]
             before = [run for run in rs if run["created_at"] < since]
-            commits = None
+            commits, unread = None, 0
             if before:
                 r = await gh.get(f"/repos/{repo}/compare/{before[-1]['head_sha']}...{head}")
-                if r.status_code == 200:
+                if r.status_code != 404:
+                    r.raise_for_status()
                     commits = r.json().get("commits") or []
+                    unread = max(0, (r.json().get("total_commits") or 0) - len(commits))
             if commits is None:   # no deploy before the period in the runs read: the commits of the period
                 r = await gh.get(f"/repos/{repo}/commits", params={"sha": head, "since": since, "per_page": 100})
-                commits = list(reversed(r.json())) if r.status_code == 200 and isinstance(r.json(), list) else []
-            lines = [line for line in change_lines(commits) if not _UNSEEN_TITLE.match(line)]
+                r.raise_for_status()
+                commits = list(reversed(r.json()))
+                unread = int(len(commits) >= 100)
+            every = [line for line in change_lines(commits, None) if not _UNSEEN_TITLE.match(line)]
+            lines = every[-REPORT_LINES:]
+            lines = [line.split("\n")[0] for line in lines[:-MAX_COMMITS]] + lines[-MAX_COMMITS:]
+            cut = []
+            if len(every) > len(lines):
+                cut.append(f"{len(every) - len(lines)} older changes are not listed")
+            if unread:
+                cut.append("GitHub did not give every commit of the period")
             dates = ", ".join(_when(run["created_at"], tz) for run in inside[-5:])
             out.append(f"{repo} · {where} ({label.split(':')[0]}): {len(inside)} deploy(s), on {dates}\n"
-                       + ("\n".join(f"- {line}" for line in lines) or "- (no change listed)"))
+                       + ("\n".join(f"- {line}" for line in lines) or "- (no change listed)")
+                       + (f"\n(Incomplete list, say so: {'; '.join(cut)}.)" if cut else ""))
         if env in ("all", "prod"):
-            for wid, path in await self.release_workflows(gh, repo, now):
-                platform = RELEASE.match(_file(path)).group(1).lower()
-                shipped = [run for run in await self.release_runs(gh, repo, wid, per_page=30)
-                           if run["created_at"] >= since and await self.shipped(gh, repo, run)]
-                if shipped:
-                    store = "Google Play" if platform == "android" else "the App Store"
-                    out.append(f"{repo} · {'Android' if platform == 'android' else 'iOS'} app: {len(shipped)} new "
-                               f"version(s) sent to {store}, the last on {_when(shipped[-1]['created_at'], tz)}")
+            try:
+                out.extend(await self._report_releases(gh, repo, since, tz, now))
+            except httpx.HTTPError as e:   # the deploys read above still stand
+                out.append(f"{repo} · mobile app versions: could not be read ({type(e).__name__})")
+        return out
+
+    async def _report_releases(self, gh, repo: str, since: str, tz, now: float) -> list[str]:
+        out = []
+        for wid, path in await self.release_workflows(gh, repo, now):
+            platform = RELEASE.match(_file(path)).group(1).lower()
+            runs = [run for run in await self.release_runs(gh, repo, wid, since=since) if run["created_at"] >= since]
+            shipped = []
+            for i in range(0, len(runs), 10):   # ten at a time: a long period has dozens of runs
+                ten = runs[i:i + 10]
+                ok = await asyncio.gather(*(self.shipped(gh, repo, run) for run in ten))
+                shipped += [run for run, yes in zip(ten, ok) if yes]
+            if shipped:
+                store = "Google Play" if platform == "android" else "the App Store"
+                out.append(f"{repo} · {'Android' if platform == 'android' else 'iOS'} app: {len(shipped)} new "
+                           f"version(s) sent to {store}, the last on {_when(shipped[-1]['created_at'], tz)}")
         return out
 
     async def _branch(self, bot, gh, repo: str, branch: str, run: dict, chats: list[tuple[str, str]]) -> int:

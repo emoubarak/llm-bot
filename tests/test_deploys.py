@@ -430,6 +430,76 @@ def test_an_android_release_is_told_once_never_the_backlog(tmp_path):
     assert asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 1               # told once
 
 
+@pytest.mark.parametrize("broken", ["/jobs", "/compare/r1...r2"])
+def test_a_github_error_does_not_lose_a_release(tmp_path, broken):
+    svc, gh = release_service(tmp_path, LLM("• Le scan"))
+    gh.runs = {"main": "m1"}
+    gh.releases = [(10, "r1", "2026-11-29T10:00:00Z")]
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.releases.append((11, "r2", "2026-12-02T10:00:00Z"))
+    gh.compares["r1...r2"] = {"status": "ahead", "commits": [commit("c1", "feat: scan")]}
+    get = gh.get
+
+    async def failing(path, params=None):
+        return Resp({}, 502) if path.endswith(broken) else await get(path, params)
+    gh.get = failing
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent
+    gh.get = get
+    assert asyncio.run(svc.look(bot)) == 1 and len(bot.sent) == 1
+
+
+NOW = 1796983200.0   # 2026-12-11 10:00 UTC
+
+
+def test_a_long_report_says_what_it_leaves_out(tmp_path):
+    svc, gh = release_service(tmp_path, LLM())
+    gh.extra_runs = [{"head_branch": "main", "head_sha": s, "event": "push", "created_at": t}
+                     for s, t in [("m0", "2026-11-20T10:00:00Z"), ("m1", "2026-12-08T10:00:00Z")]]
+    commits = [commit(f"c{i}", f"feat: change {i}.\n\nwhy {i}.") for i in range(60)]
+    docs = [commit(f"d{i}", f"docs: page {i}") for i in range(40)]
+    gh.compares["m0...m1"] = {"status": "ahead", "commits": commits + docs, "total_commits": 100}
+    text = asyncio.run(svc.report(["acme/app"], 168, now=NOW))
+    assert text.count("- feat: change") == 60 and "docs:" not in text and "Incomplete" not in text
+    assert "why 59." in text and "why 0." not in text                 # the oldest: title only
+    gh.compares["m0...m1"] = {"status": "ahead", "total_commits": 300,
+                              "commits": [commit(f"c{i}", f"feat: change {i}") for i in range(200)]}
+    text = asyncio.run(svc.report(["acme/app"], 168, now=NOW))
+    assert "50 older changes are not listed" in text and "did not give every commit" in text
+
+
+def test_a_long_period_reads_every_page_of_runs(tmp_path):
+    svc, gh = release_service(tmp_path, LLM())
+    gh.extra_runs = [{"head_branch": "main", "head_sha": f"m{i}", "event": "push",
+                      "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - i * 3600 - 60))} for i in range(250)]
+    gh.compares["m240...m0"] = {"status": "ahead", "commits": [commit("c1", "feat: x")]}
+    get, pages = gh.get, []
+
+    async def paged(path, params=None):
+        r = await get(path, params)
+        if "/workflows/1/runs" in path:
+            pages.append(params["page"])
+            n = params["per_page"]
+            r.data = {"workflow_runs": r.data["workflow_runs"][(params["page"] - 1) * n:params["page"] * n]}
+        return r
+    gh.get = paged
+    assert "240 deploy(s)" in asyncio.run(svc.report(["acme/app"], 240, now=NOW)) and pages == [1, 2, 3]
+
+
+def test_unreadable_releases_do_not_hide_the_deploys(tmp_path):
+    svc, gh = release_service(tmp_path, LLM())
+    gh.extra_runs = [{"head_branch": "main", "head_sha": "m1", "event": "push", "created_at": "2026-12-08T10:00:00Z"}]
+    gh.commit_list = [commit("c1", "feat: invoices")]
+    gh.releases = [(20, "r1", "2026-12-10T12:00:00Z")]
+    get = gh.get
+
+    async def failing(path, params=None):
+        return Resp({}, 502) if path.endswith("/jobs") else await get(path, params)
+    gh.get = failing
+    text = asyncio.run(svc.report(["acme/app"], 168, now=NOW))
+    assert "feat: invoices" in text and "mobile app versions: could not be read" in text
+
+
 def test_the_chats_that_follow_deploys_are_saved_for_the_tool(tmp_path):
     svc, gh = service(tmp_path, LLM())
     asyncio.run(svc.look(Bot()))

@@ -48,7 +48,8 @@ restart_and_check() {
   sleep "${SIGNAL_BOT_WAIT:-30}"
   [ "$rest_ok" = 1 ] && [ "$(systemctl --user is-active signal-bot.service)" = "active" ] &&
     [ "$(systemctl --user show -p NRestarts --value signal-bot.service)" = "0" ] &&
-    { [ "$rest_changed" = 0 ] || [ "$(systemctl --user is-active signal-rest.service)" = "active" ]; }
+    { [ "$rest_changed" = 0 ] || { [ "$(systemctl --user is-active signal-rest.service)" = "active" ] &&
+      [ "$(systemctl --user show -p NRestarts --value signal-rest.service)" = "0" ]; }; }
 }
 
 git fetch -q origin main || { log "fetch failed"; exit 1; }
