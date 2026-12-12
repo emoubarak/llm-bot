@@ -33,3 +33,4 @@ Sur un déploiement déjà en place, à faire une fois, après la mise à jour d
 - Le minuteur applique chaque push sur `main` (voir `update.sh` : retour arrière automatique). Si la nouvelle unité demande un
   fichier de réglages absent, il ne touche pas au bot, écrit les commandes à lancer dans
   `journalctl --user -u signal-bot-update` et réessaie toutes les 5 minutes.
+  `signal-rest` n'est redémarré que si son unité a changé ; s'il ne répond plus, le retour arrière le remet aussi.
