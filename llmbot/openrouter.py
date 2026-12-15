@@ -322,7 +322,11 @@ class OpenRouter:
         chosen = await self.loaded_choice(model) if self.also_when_loaded else model
         meta = (by_id.get(chosen) or {}).get("meta") or {}
         targets = (meta.get("llamaswap") or {}).get("targets") or []
-        candidates = list(targets) if targets else [chosen]
+        if targets:
+            loaded = [t for t in targets if ((by_id.get(t) or {}).get("status") or {}).get("value") in ("ready", "loaded", "starting")]
+            candidates = loaded or list(targets)
+        else:
+            candidates = [chosen]
         saw_modalities = False
         for cid in candidates:
             mods = ((by_id.get(cid) or {}).get("architecture") or {}).get("input_modalities")

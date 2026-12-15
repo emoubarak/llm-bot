@@ -54,7 +54,7 @@ _IMAGE_ASK = re.compile(r"\b(genere|fais|fait|cree|dessine|make|draw|generate)\b
 _IMAGE_REWORK = re.compile(r"\b(refai[st]?|modifi\w*|change\w*|rends?|ajoute\w*|mets?|en plus|en moins|en mode"
                            r"|plus (?:gros|maigre|noir|blanc|moche|beau|grand|petit|realiste|dramatique))\b")
 _IMAGE_PROMISE = re.compile(r"\b(je (?:te )?refais|je genere|en image|voila (?:la |l'|le |les ))\b")
-_FAKE_MEDIA = re.compile(r"\[(?:generated image|gif)\]", re.I)
+_FAKE_MEDIA = re.compile(r"\[(?:generated image|gif)\b[^\]]*\]", re.I)
 _FIRST_PERSON = re.compile(r"\b(moi|me|m'|ma tete|mon visage|je|j')\b")
 
 
@@ -190,7 +190,7 @@ _LONG_ASK = re.compile(
     r"\br[ée]sum|\br[ée]cap|\bsummar|\bexpliqu|\bexplain|\blistes?\b|\blist\b|\bprofiling\b|\bprofils? de\b"
     r"|d[ée]taill|\banalys|\bcompar|\bconseils\b|\badvice\b|\brecettes?\b|\brecipes?\b|\b[ée]tapes\b|\bsteps\b"
     r"|\btuto(?:s|riel)?\b|\btradui|\btranslat|\bclassement|\bclasse[rsz]?\b|\btop ?\d+|\btier ?list|\branking"
-    r"|\brank\b|\bchaque membre|\bchacun\b|\beach member|\beveryone\b", re.I)
+    r"|\brank\b|\bchaque (?:membre|personne)|\bchacun\b|\beach member|\beveryone\b", re.I)
 _MEDIUM_ASK = re.compile(
     r"\broast|\bclash|\bblagues?\b|\bjokes?\b|\bimite|\bimitate|\bparle[rsz]?\b.{0,15}\bcomme\b|\btalk like"
     r"|\bpo[èe]mes?\b|\bpoems?\b|\bchansons?\b|\bsongs?\b|\bhistoire\b|\bstory\b|\bavis\b|\bopinion"
@@ -205,8 +205,9 @@ _REWORK = re.compile(r"\bref(?:ai|ais|ait)\b|\breformul|\bredis\b|\btu parles\b|
 _WHO_IS_MOST = re.compile(r"\bqui (?:est|serait|sera) (?:le|la) plus\b|\bc.?est qui (?:le|la) plus\b|\bwho(?:'s| is| would be) the most\b",
                           re.I)
 _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)|\n")
-# tools whose answer is a summary or a read: the reply may be long; a web lookup: at least medium
-_LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats"}
+# tools whose answer is a summary or a read: the reply may be long; a web lookup or member ranking: at least medium
+_LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats", "what_changed"}
+_MEDIUM_TOOLS = {"web_search", "rank_members"}
 
 
 def drop_images(messages: list[dict]) -> bool:
@@ -236,7 +237,7 @@ def length_class(text: str, *, with_image: bool = False) -> str:
 def class_after_tools(cls: str, used: set[str]) -> str:
     if used & _LONG_TOOLS:
         return "long"
-    if "web_search" in used and cls == "short":
+    if used & _MEDIUM_TOOLS and cls == "short":
         return "medium"
     return cls
 
@@ -658,11 +659,12 @@ class Agent:
         return {a: names[0] for a, names in self._member_names(chat_id).items() if names}
 
     def _reply_ref(self, m: StoredMessage, *, prev_ts: int | None = None,
-                   canonical: dict[str, str] | None = None, show_snippet: bool = True) -> str | None:
+                   canonical: dict[str, str] | None = None, show_snippet: bool = True,
+                   floor: int | None = None) -> str | None:
         """Whose message `m` replies to, with a short quote snippet when replying to a non-adjacent
-        message so interleaved group threads stay unambiguous."""
+        message so interleaved group threads stay unambiguous. Respects `/clear` (`floor`)."""
         t = self.store.get(m.chat_id, m.reply_to_ts) if (self.store and m.reply_to_ts) else None
-        if t is None:
+        if t is None or (floor is not None and t.ts < floor):
             return None
         who = f"{self.settings.bot_name} (you)" if self._own(t) else (
             canonical.get(t.author_id, t.author_name) if canonical else t.author_name)
@@ -675,10 +677,10 @@ class Agent:
 
     def _line(self, m: StoredMessage, images: dict[str, dict], with_time: bool = True, *,
               prev_ts: int | None = None, canonical: dict[str, str] | None = None,
-              show_reply_snippet: bool = True) -> str:
+              show_reply_snippet: bool = True, floor: int | None = None) -> str:
         author = None if self._own(m) else (canonical.get(m.author_id, m.author_name) if canonical else m.author_name)
         resolver = lambda msg: self._reply_ref(msg, prev_ts=prev_ts, canonical=canonical,
-                                               show_snippet=show_reply_snippet)
+                                               show_snippet=show_reply_snippet, floor=floor)
         line = format_message(m, self.tz, resolver, with_time=with_time, author_name=author)
         ids = []
         for img in m.images():
@@ -689,14 +691,15 @@ class Agent:
         return line + (f" (image : {', '.join(ids)})" if ids else "")
 
     def _history_line(self, m: StoredMessage, images: dict[str, dict], *,
-                      prev_ts: int | None = None, canonical: dict[str, str] | None = None) -> str:
+                      prev_ts: int | None = None, canonical: dict[str, str] | None = None,
+                      floor: int | None = None) -> str:
         """A line of get_history or search_messages. The bot's own replies come cut to their first words: read
         back whole, an old bad one (its reasoning posted as the answer) was copied again (2026-11-07)."""
         if self._own(m):
             words = m.text.split()
             m = replace(m, author_name=f"{self.settings.bot_name} (you)",
                         text=" ".join(words[:HISTORY_OWN_WORDS]) + ("…" if len(words) > HISTORY_OWN_WORDS else ""))
-        return self._line(m, images, prev_ts=prev_ts, canonical=canonical)
+        return self._line(m, images, prev_ts=prev_ts, canonical=canonical, floor=floor)
 
     def _reply_name(self, m: StoredMessage) -> str | None:
         """Whose message `m` replies to. The bot's own is "Mop (you)", as its lines are: shown as "replying to
@@ -763,9 +766,12 @@ class Agent:
     def _reply_fault(self, text: str, req: AgentRequest, asked: StoredMessage, *, has_images: bool = False) -> str | None:
         """What a final reply gets wrong that code can tell (tickets #19, #20, #22, plus backing down,
         talking about the author in the third person, and faking [generated image] in text); None if nothing."""
-        if not has_images and self.settings.images_enabled and _FAKE_MEDIA.search(text):
-            return ("you wrote [generated image] or [gif] as plain text without actually generating anything: "
-                    "call generate_image now, never fake an image in text")
+        if not has_images and _FAKE_MEDIA.search(text):
+            if self.settings.images_enabled and _IMAGE_ASK.search(stats._fold(asked.text)):
+                return ("you wrote [generated image] or [gif] as plain text without actually generating anything: "
+                        "call generate_image now, never fake an image in text")
+            return ("never write [generated image] or [gif] as plain text: either answer normally in plain text "
+                    "or call generate_image if an image was asked for")
         if checks.backed_down(text, asked.text):
             return ("someone talked trash to you and you apologized or backed down: never apologize or submit to "
                     "an insult, clap back sharp, punchy and personal")
@@ -783,7 +789,8 @@ class Agent:
         if wrong:
             return (f"you spoke to {wrong} as \"tu\", but {author} wrote this message, not {wrong}: "
                     f"talk to {author}")
-        third = checks.self_as_third_person(text, mine, asked_text)
+        author_asked = "\n".join(m.text for m in req.thread if not self._own(m))
+        third = checks.self_as_third_person(text, mine, author_asked)
         if third:
             return (f"you referred to {third} in the third person as if they were someone else, but {third} IS "
                     f"{author}, the person writing to you right now: speak to them directly as \"tu\"")
@@ -1050,7 +1057,7 @@ class Agent:
 
     def _own_line(self, m: StoredMessage, limit: int = OWN_WORDS) -> str:
         """One of the bot's earlier replies, enough to see what it answered, too short to copy."""
-        words = m.text.split()
+        words = self._assistant_turn_text(m).split()
         text = " ".join(words[:limit]) + ("…" if len(words) > limit else "")
         return f"{self.settings.bot_name} (you): {text}"
 
@@ -1081,14 +1088,14 @@ class Agent:
         if window:
             own_indices = [idx for idx, m in enumerate(window) if self._own(m)]
             recent_own = set(own_indices[-RECENT_OWN_COUNT:])
-            lines, prev, prev_ts = [], None, None
+            lines, prev, prev_ts = [], None, -1
             for idx, m in enumerate(window):
                 if prev is not None and m.ts - prev >= SHOWN_GAP_MS:
                     lines.append(f"({_pause(m.ts - prev)} later)")
                 if self._own(m):
                     lines.append(self._own_line(m, limit=RECENT_OWN_WORDS if idx in recent_own else OWN_WORDS))
                 else:
-                    lines.append(self._line(m, images, with_time=False, prev_ts=prev_ts, canonical=canonical))
+                    lines.append(self._line(m, images, with_time=False, prev_ts=prev_ts, canonical=canonical, floor=floor))
                 prev = prev_ts = m.ts
             system += (f"\n\n[CONVERSATION - what people said lately, from {fmt_time(window[0].ts, self.tz)}; "
                        "your older replies are shortened: they are answered, do not answer them again]\n"
@@ -1104,10 +1111,10 @@ class Agent:
             prev_ts = thread[i - 1].ts if i > 0 else (window[-1].ts if window else None)
             has_target = is_last and quoted is not None and not quoted_in_thread
             text = self._line(m, images, with_time=False, prev_ts=prev_ts, canonical=canonical,
-                              show_reply_snippet=not has_target)
+                              show_reply_snippet=not has_target, floor=floor)
             if has_target:
                 text = "[TARGET]\n" + self._line(quoted, images, with_time=False, canonical=canonical,
-                                                 show_reply_snippet=False) + "\n\n" + text
+                                                 show_reply_snippet=False, floor=floor) + "\n\n" + text
             if is_last:
                 author = canonical.get(m.author_id, m.author_name)
                 text += "\n\n" + self._speaker_note(author, member_aliases.get(m.author_id))
@@ -1182,9 +1189,9 @@ class Agent:
                             "Tell me what I need to know, or ask me to summarize from now on.")
                 return "No messages in this period."
             canonical = self._canonical_names(req.chat_id) if self.store else {}
-            out_lines, prev_ts = [], None
+            out_lines, prev_ts = [], -1
             for m in msgs:
-                out_lines.append(self._history_line(m, images, prev_ts=prev_ts, canonical=canonical))
+                out_lines.append(self._history_line(m, images, prev_ts=prev_ts, canonical=canonical, floor=req.context_start))
                 prev_ts = m.ts
             return "\n".join(out_lines)
 
@@ -1406,7 +1413,7 @@ class Agent:
             if not found:
                 return "No message matches those words." if not author else f"No message from {author} matches."
             canonical = self._canonical_names(req.chat_id) if self.store else {}
-            return "\n".join(self._history_line(m, images, prev_ts=-1, canonical=canonical) for m in found)
+            return "\n".join(self._history_line(m, images, prev_ts=-1, canonical=canonical, floor=req.context_start) for m in found)
 
         if name == "member_stats":
             after = None

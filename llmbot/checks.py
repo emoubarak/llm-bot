@@ -84,9 +84,10 @@ def self_as_third_person(reply: str, author_names: set[str], request: str) -> st
             continue
         pat = re.escape(f)
         # "a arthur", "pour arthur", "chez arthur", "avec arthur", "arthur il ...", "arthur a ..."
+        # ("va" omitted: "Arthur va dormir" is 2nd-person imperative, not 3rd person)
         if re.search(
             rf"(?:\b(?:a|pour|chez|avec|contre|devant|derriere|sans|comme)\s+{pat}(?!\w)"
-            rf"|(?<!\w){pat}\s+(?:il|elle|lui|m'a|t'a|est|a|va|fait|dit|veut|sait|pense|croit|parle)\b)",
+            rf"|(?<!\w){pat}\s+(?:il|elle|lui|m'a|t'a|est|a|fait|dit|veut|sait|pense|croit|parle)\b)",
             text,
         ):
             return name
@@ -97,10 +98,14 @@ def self_as_third_person(reply: str, author_names: set[str], request: str) -> st
 
 _HOSTILE_ASK = re.compile(
     r"\b(?:fdp|fils de pute|encul\w*|connard\w*|batard\w*|salope|pute|attard\w*|debil\w*|triso|mongol\w*"
-    r"|bouffon\w*|suceur\w*|boloss|useless|claqu\w*|nu+l+|tg|7mar|hmar|zamel|kahba|idiot\w*|stupid\w*|moron|dumbass|stfu)\b"
+    r"|bouffon\w*|suceur\w*|boloss|useless|tg|7mar|hmar|zamel|kahba|idiot\w*|stupid\w*|moron|dumbass|stfu)\b"
     r"|ferme ta(?:\s+grande)?\s+gueule|\bta gueule\b|\bcalme[- ]?toi\b|\bsoumets[- ]?toi\b|\bbouge ton cul\b"
     r"|tu sers a (?:rien|quoi)|sale (?:bot|robot|drogu\w*|raciste|con|chien|merde)|de merde\b"
     r"|pieces detache\w*|\bmoulinex\b|grille[- ]?pain|vais te denoncer|\bshut up\b|\bfuck you\b", re.I)
+
+# Short sharp putdowns ("NUUUUUL", "Refais cest claque", "Nul. Refais") only count on short messages so
+# "le film d'hier est claque et le match etait nul" is not mistaken for an attack on the bot.
+_SHORT_PUTDOWN = re.compile(r"\b(?:claqu\w*|nu+l+)\b", re.I)
 
 _SUBMISSIVE_REPLY = re.compile(
     r"\bdesole\w*\b|\bpardon\b|\bsorry\b|\bmy bad\b|\bexcuse[- ]?moi\b"
@@ -109,14 +114,17 @@ _SUBMISSIVE_REPLY = re.compile(
     r"|\bok t'es vexe\b|\bc'est pas grave\b|\boui et c'est claque\b|^\s*soumis a toi\b"
     r"|^\s*ok\s+(?:chef|patron|maitre)\b", re.I)
 
-_TECH_ERROR = re.compile(r"\b(?:crash|erreur|indisponible|hors ligne|ne peux pas generer|limite atteinte)\b", re.I)
+_TECH_ERROR = re.compile(
+    r"\b(?:crash|erreur|error|failed|indisponible|unavailable|hors ligne|offline"
+    r"|ne peux pas generer|cannot generate|limite atteinte|limit reached)\b", re.I)
 
 
 def backed_down(reply: str, request: str) -> bool:
     """True when `request` insults or bosses the bot around and `reply` apologizes or submits instead of
     clapping back."""
     asked = _fold(request.replace("’", "'"))
-    if not _HOSTILE_ASK.search(asked):
+    hostile = bool(_HOSTILE_ASK.search(asked)) or (len(asked.split()) <= 6 and bool(_SHORT_PUTDOWN.search(asked)))
+    if not hostile:
         return False
     text = _fold(reply.replace("’", "'"))
     if _TECH_ERROR.search(text):

@@ -25,6 +25,9 @@ def test_backed_down_catches_real_submissions_and_leaves_normal_replies_alone():
     assert not checks.backed_down("t'as qu'à apprendre à utiliser Signal frr", "Je t’ai pas parlé jarvis calme toi")
     assert not checks.backed_down("désolé j'ai raté ça", "jarvis tu peux résumer hier ?")
     assert not checks.backed_down("désolé, le serveur a crash", "Useless bot")
+    assert not checks.backed_down("sorry, error on server", "Useless bot")
+    assert not checks.backed_down("désolé pour toi frr, c'est pas grave",
+                                  "Jarvis le film d'hier est claqué et le match était nul")
 
 
 async def test_backed_down_reply_is_sent_back_once_to_clap_back(harness: Harness):
@@ -46,6 +49,8 @@ def test_self_as_third_person_catches_author_alias_in_third_person():
     assert checks.self_as_third_person("Tout commence avec Arthurge qui dit ça", mine,
                                        "Jarvis résume l'histoire depuis le début") is None
     assert checks.self_as_third_person("voilà pour Arthur", mine, "Jarvis dessine Arthur") is None
+    # imperative "Arthur va dormir" is 2nd person, not 3rd person
+    assert checks.self_as_third_person("Arthur va dormir frr", mine, "Jarvis j'ai sommeil") is None
 
 
 async def test_self_as_third_person_is_sent_back_and_aliases_appear_in_speaker_note(harness: Harness):
@@ -124,9 +129,9 @@ async def test_model_supports_vision_reads_local_llama_swap_modalities():
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/models":
             return httpx.Response(200, json={"data": [
-                {"id": "local-model", "meta": {"llamaswap": {"type": "selector", "targets": ["qwen4-text"]}}},
-                {"id": "qwen4-text", "architecture": {"input_modalities": ["text"]}},
-                {"id": "qwen4-vl", "architecture": {"input_modalities": ["text", "image"]}},
+                {"id": "local-model", "meta": {"llamaswap": {"type": "selector", "targets": ["qwen4-text", "qwen4-vl"]}}},
+                {"id": "qwen4-text", "architecture": {"input_modalities": ["text"]}, "status": {"value": "loaded"}},
+                {"id": "qwen4-vl", "architecture": {"input_modalities": ["text", "image"]}, "status": {"value": "unloaded"}},
             ]})
         return httpx.Response(404)
 
@@ -136,6 +141,16 @@ async def test_model_supports_vision_reads_local_llama_swap_modalities():
     assert await llm.model_supports_vision("qwen4-vl") is True
     assert await llm.model_supports_vision("unknown-model") is True
     await llm.close()
+
+
+async def test_reply_ref_never_leaks_a_message_from_before_clear(mocker, tmp_path):
+    h = Harness(mocker, tmp_path, owner_number=PAUL[0])
+    secret_ts = _new_timestamp()
+    await h.run(group_message(PAUL, "SECRET_BEFORE_CLEAR_42", ts=secret_ts))
+    await h.run(group_message(PAUL, "/clear"))
+    await h.run(group_message(LEA, "jarvis tu vois quoi ?", quote=quote_of(PAUL, secret_ts, "SECRET_BEFORE_CLEAR_42")))
+    payload = str(h.llm.chat_calls[-1]["messages"])
+    assert "SECRET_BEFORE_CLEAR_42" not in payload
 
 
 async def test_text_only_model_skips_image_parts_and_describe(mocker, tmp_path):
