@@ -178,12 +178,14 @@ def answer_problem(text: str, bot_name: str, recent: list[str], names: tuple[str
 # the bot's replies were 75 (p90 209) although the prompt said "same length as the others". Research agrees that
 # vague length instructions do not hold and that models cannot count their own words: the budget is a number
 # given with the request, counted afterwards, with one shorter rewrite when it is clearly exceeded.
-# 2026-11-07, after a morning at 30/60/150: replies felt offhand and a ranking came back as a GIF; raised.
-BUDGETS = {"short": 40, "medium": 80, "long": 200}
-# max_tokens per class: a safety net above the budget, wide enough for a tool call (a meme's captions)
-TOKEN_CAPS = {"short": 350, "medium": 550, "long": 1000}
-OVER = 1.5   # words above budget × OVER: the model is asked once for a shorter version
-CUT = 2.0    # still above budget × CUT after that: cut after the last whole sentence that fits
+# Measured on the group (2026-12-15): users write 6 words median (p90 15), Mop wrote 23 median (p90 52, max 279).
+# Tighter budgets + rewrite/cut thresholds keep replies punchy like Signal messages and avoid walls of text,
+# while still leaving room for a full group ranking (~10-12 words per member).
+BUDGETS = {"short": 25, "medium": 50, "long": 130}
+# max_tokens per class: a safety net above the budget, wide enough for a tool call (a meme's captions or image prompt)
+TOKEN_CAPS = {"short": 300, "medium": 450, "long": 800}
+OVER = 1.4   # words above budget × OVER: the model is asked once for a shorter version
+CUT = 1.8    # still above budget × CUT after that: cut after the last whole sentence that fits
 _LONG_ASK = re.compile(
     r"\br[ée]sum|\br[ée]cap|\bsummar|\bexpliqu|\bexplain|\blistes?\b|\blist\b|\bprofiling\b|\bprofils? de\b"
     r"|d[ée]taill|\banalys|\bcompar|\bconseils\b|\badvice\b|\brecettes?\b|\brecipes?\b|\b[ée]tapes\b|\bsteps\b"
