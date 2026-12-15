@@ -62,6 +62,68 @@ def wrong_addressee(reply: str, author_names: set[str], others: dict[str, set[st
     return None
 
 
+# ── talking about the author as if they were someone else ────────────────────
+
+_GROUP_ASK = re.compile(
+    r"tout le monde|\bchacun|\bchaque\b|everyone|\btous\b|\bvous\b|\bclassement|\btop ?\d+|\bliste\b"
+    r"|\bprofil(?:s|ing)?\b|\bmembres?\b|\bqui (?:est|serait|sera) (?:le|la) plus\b|\bgroupe\b"
+    r"|\bresum|\brecap|\bsummar|\bhistoire\b", re.I)
+
+
+def self_as_third_person(reply: str, author_names: set[str], request: str) -> str | None:
+    """When the reply talks ABOUT the author using one of their own names/aliases in the third person
+    ("j'vas pas dire ça à arthur en face" while answering Arthurge), unless the request
+    already named them or asked for a group list/ranking. Returns the name used, or None."""
+    asked = _fold(request)
+    if _GROUP_ASK.search(asked):
+        return None
+    text = _fold(reply.replace("’", "'"))
+    for name in sorted(author_names, key=len, reverse=True):
+        f = _fold(name)
+        if len(f) < 3 or re.search(rf"(?<!\w){re.escape(f)}(?!\w)", asked):
+            continue
+        pat = re.escape(f)
+        # "a arthur", "pour arthur", "chez arthur", "avec arthur", "arthur il ...", "arthur a ..."
+        if re.search(
+            rf"(?:\b(?:a|pour|chez|avec|contre|devant|derriere|sans|comme)\s+{pat}(?!\w)"
+            rf"|(?<!\w){pat}\s+(?:il|elle|lui|m'a|t'a|est|a|va|fait|dit|veut|sait|pense|croit|parle)\b)",
+            text,
+        ):
+            return name
+    return None
+
+
+# ── backing down / apologizing to trash talk ─────────────────────────────────
+
+_HOSTILE_ASK = re.compile(
+    r"\b(?:fdp|fils de pute|encul\w*|connard\w*|batard\w*|salope|pute|attard\w*|debil\w*|triso|mongol\w*"
+    r"|bouffon\w*|suceur\w*|boloss|useless|claqu\w*|nu+l+|tg|7mar|hmar|zamel|kahba|idiot\w*|stupid\w*|moron|dumbass|stfu)\b"
+    r"|ferme ta(?:\s+grande)?\s+gueule|\bta gueule\b|\bcalme[- ]?toi\b|\bsoumets[- ]?toi\b|\bbouge ton cul\b"
+    r"|tu sers a (?:rien|quoi)|sale (?:bot|robot|drogu\w*|raciste|con|chien|merde)|de merde\b"
+    r"|pieces detache\w*|\bmoulinex\b|grille[- ]?pain|vais te denoncer|\bshut up\b|\bfuck you\b", re.I)
+
+_SUBMISSIVE_REPLY = re.compile(
+    r"\bdesole\w*\b|\bpardon\b|\bsorry\b|\bmy bad\b|\bexcuse[- ]?moi\b"
+    r"|\bok d'acc(?:ord)?\b|\bd'accord j|\b(?:je|j)me controle\b|\bje me controle\b"
+    r"|\bje ferme\b|\bj'economise ma gueule\b|\bt'es dur avec moi\b|\bj'ai fait ca a la con\b"
+    r"|\bok t'es vexe\b|\bc'est pas grave\b|\boui et c'est claque\b|^\s*soumis a toi\b"
+    r"|^\s*ok\s+(?:chef|patron|maitre)\b", re.I)
+
+_TECH_ERROR = re.compile(r"\b(?:crash|erreur|indisponible|hors ligne|ne peux pas generer|limite atteinte)\b", re.I)
+
+
+def backed_down(reply: str, request: str) -> bool:
+    """True when `request` insults or bosses the bot around and `reply` apologizes or submits instead of
+    clapping back."""
+    asked = _fold(request.replace("’", "'"))
+    if not _HOSTILE_ASK.search(asked):
+        return False
+    text = _fold(reply.replace("’", "'"))
+    if _TECH_ERROR.search(text):
+        return False
+    return bool(_SUBMISSIVE_REPLY.search(text))
+
+
 # ── the bot's own running jokes (#20) ────────────────────────────────────────
 
 _FILLER = {"wsh", "wesh", "yo", "mdr", "ptdr", "wallah", "frr", "frero", "gros", "attends", "ecoute", "bon", "oui", "non",

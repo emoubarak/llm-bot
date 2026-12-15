@@ -478,13 +478,17 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
 
     async def _can_describe(self) -> bool:
         """Describing runs on the chat model: OpenRouter needs its key; a local server must
-        already hold the model, so a photo nobody asked about never swaps another model out."""
+        already hold the model, so a photo nobody asked about never swaps another model out,
+        and the model must accept image inputs."""
         if not self.settings.local_chat:
             return bool(self.settings.openrouter_api_key)
-        if await self.llm.model_loaded(self.chat_model):
-            return True
-        logger.info("image not described: %s is not loaded on the local server", self.chat_model)
-        return False
+        if not await self.llm.model_loaded(self.chat_model):
+            logger.info("image not described: %s is not loaded on the local server", self.chat_model)
+            return False
+        if hasattr(self.llm, "model_supports_vision") and not await self.llm.model_supports_vision(self.chat_model):
+            logger.info("image not described: %s does not accept images", self.chat_model)
+            return False
+        return True
 
     async def _describe_image(self, c: DataMessageContext, path: Path, content_type: str,
                               caption: str = "") -> str | None:
@@ -697,7 +701,9 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             earlier = sorted([*thread[:-1], *(m for m in replaced if m.ts not in seen)], key=lambda m: m.ts)
             thread = [*earlier, thread[-1]]
         quoted = self._quoted(c, rec)
-        window = self.store.recent(rec.chat_id, self.settings.context_messages, before_ts=thread[0].ts)
+        # Recent chat messages right up to this message (not thread[0].ts): messages posted in the
+        # group while a reply chain with the bot was going on must stay visible.
+        window = self.store.recent(rec.chat_id, self.settings.context_messages, before_ts=rec.ts)
         images_used = self.store.count_usage(rec.author_id, USAGE_IMAGE, int(time.time() * 1000) - 86_400_000)
         req = AgentRequest(
             chat_id=rec.chat_id, chat_name=self._chat_name(c), user_id=rec.author_id,
@@ -709,7 +715,10 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         )
         if req.owner and req.private:
             req.groups = self._owner_groups(c)
-        await c.start_typing()
+        try:
+            await c.start_typing()
+        except Exception as e:
+            logger.debug("start_typing failed: %s", e)
         # a local model can take minutes to load or to get its turn: tell the group once, not after the deadline
         notice = asyncio.create_task(self._loading_notice(c)) if self.settings.local_chat and not queued else None
         if notice is not None:
@@ -727,7 +736,10 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         finally:
             if notice is not None:
                 notice.cancel()
-            await c.stop_typing()
+            try:
+                await c.stop_typing()
+            except Exception as e:
+                logger.debug("stop_typing failed: %s", e)
         self.store.update_usage(slot, result.chat_model, result.chat_cost)
         for model, cost in result.image_costs:
             self._usage(c, USAGE_IMAGE, model, cost)

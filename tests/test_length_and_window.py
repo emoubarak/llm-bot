@@ -141,10 +141,11 @@ async def test_em_dashes_never_posted(harness: Harness):
 
 
 async def test_history_tool_cuts_the_bots_own_replies(harness: Harness):
-    harness.llm.answer = " ".join(f"mot{i}" for i in range(40))
+    from llmbot.agent import HISTORY_OWN_WORDS
+    harness.llm.answer = " ".join(f"mot{i}" for i in range(HISTORY_OWN_WORDS + 15))
     await harness.run(group_message(PAUL, "jarvis dis un truc"))
     harness.llm.script = [{"name": "get_history", "arguments": {"count": 10}}, "ok"]
     await harness.run(group_message(LEA, "jarvis résume"))
     out = [m for m in harness.llm.chat_calls[-1]["messages"] if m["role"] == "tool"][0]["content"]
     assert "Paul: jarvis dis un truc" in out and "Jarvis (you) (replying to Paul): mot0" in out
-    assert "mot24…" in out and "mot25" not in out
+    assert f"mot{HISTORY_OWN_WORDS - 1}…" in out and f"mot{HISTORY_OWN_WORDS}" not in out

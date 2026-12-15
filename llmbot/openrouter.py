@@ -307,6 +307,31 @@ class OpenRouter:
             pass
         return []
 
+    async def model_supports_vision(self, model: str) -> bool:
+        """Whether `model` (or the target of a local llama-swap selector) accepts image inputs.
+        True when unknown, False only when the server explicitly reports input_modalities without 'image'."""
+        if not self.local:
+            return True
+        root = str(self._client.base_url).rstrip("/").removesuffix("/v1")
+        try:
+            r = await self._client.get(root + "/v1/models", timeout=5)
+            data = r.json().get("data") or []
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return True
+        by_id = {m.get("id"): m for m in data if isinstance(m, dict) and m.get("id")}
+        chosen = await self.loaded_choice(model) if self.also_when_loaded else model
+        meta = (by_id.get(chosen) or {}).get("meta") or {}
+        targets = (meta.get("llamaswap") or {}).get("targets") or []
+        candidates = list(targets) if targets else [chosen]
+        saw_modalities = False
+        for cid in candidates:
+            mods = ((by_id.get(cid) or {}).get("architecture") or {}).get("input_modalities")
+            if mods:
+                saw_modalities = True
+                if "image" in mods:
+                    return True
+        return not saw_modalities
+
     async def chat(
         self,
         *,

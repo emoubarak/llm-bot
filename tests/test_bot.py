@@ -31,13 +31,18 @@ async def test_names_recorded_and_reply_targets_quoted_message(harness: Harness)
 
 
 async def test_own_earlier_replies_are_shown_cut_short(harness: Harness):
-    # 2026-11-07: whole, they were 74 % of the words shown; left out, old questions got answered again
+    # Recent bot replies keep enough words to follow up on (RECENT_OWN_WORDS), older ones are cut at OWN_WORDS.
+    from llmbot.agent import OWN_WORDS, RECENT_OWN_COUNT
     harness.llm.answer = " ".join(f"mot{i}" for i in range(30))
-    await harness.run(group_message(PAUL, "where are we eating tonight?"), group_message(LEA, "jarvis any idea?"))
+    await harness.run(group_message(PAUL, "where are we eating tonight?"), group_message(LEA, "jarvis first?"))
+    for k in range(RECENT_OWN_COUNT):
+        await harness.run(group_message(LEA, f"jarvis next {k}?"))
     await harness.run(group_message(PAUL, "jarvis are you coming?"))
     system = harness.llm.last_system()
-    assert "Lea: jarvis any idea?" in system
-    assert "Jarvis (you): " + " ".join(f"mot{i}" for i in range(12)) + "…" in system and "mot12" not in system
+    assert "Lea: jarvis first?" in system
+    assert "Jarvis (you): " + " ".join(f"mot{i}" for i in range(OWN_WORDS)) + "…" in system
+    # latest bot replies in the window stay readable (not chopped mid-song)
+    assert "Jarvis (you): " + " ".join(f"mot{i}" for i in range(30)) in system
 
 
 async def test_calling_the_bot_by_name_runs_the_agent_with_history_tool(harness: Harness):

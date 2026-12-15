@@ -51,6 +51,10 @@ TIC_MEMORY = 5
 _SEVERAL = re.compile(r"\b(\d+|deux|trois|quatre|cinq|plusieurs|variantes?|versions|several|two|three|images|memes)\b")
 _IMAGE_ASK = re.compile(r"\b(genere|fais|fait|cree|dessine|make|draw|generate)\b.{0,40}\b(meme|image|photo|dessin|"
                         r"montage|picture)\b")
+_IMAGE_REWORK = re.compile(r"\b(refai[st]?|modifi\w*|change\w*|rends?|ajoute\w*|mets?|en plus|en moins|en mode"
+                           r"|plus (?:gros|maigre|noir|blanc|moche|beau|grand|petit|realiste|dramatique))\b")
+_IMAGE_PROMISE = re.compile(r"\b(je (?:te )?refais|je genere|en image|voila (?:la |l'|le |les ))\b")
+_FAKE_MEDIA = re.compile(r"\[(?:generated image|gif)\]", re.I)
 _FIRST_PERSON = re.compile(r"\b(moi|me|m'|ma tete|mon visage|je|j')\b")
 
 
@@ -129,10 +133,12 @@ SHORTEN_NOTE = ("(Not posted: {words} words, the limit is {budget}. Rewrite it i
                 "language and tone, keep the best of it. Only the new message, nothing else.)")
 # The live conversation shown to the model: since the last pause this long, at most this many lines.
 GAP_MS = 2 * 3600 * 1000
-WINDOW_LINES = 12
+WINDOW_LINES = 20
 SHOWN_GAP_MS = 30 * 60 * 1000   # a pause this long inside the window is written as "(40 min later)"
-HISTORY_OWN_WORDS = 25          # and in what get_history and search_messages return
-OWN_WORDS = 12                  # the bot's earlier replies in the window: their first words only
+HISTORY_OWN_WORDS = 50          # and in what get_history and search_messages return
+OWN_WORDS = 20                  # older bot replies in the window: their first words only
+RECENT_OWN_WORDS = 80           # the last RECENT_OWN_COUNT bot replies in the window: kept full enough to follow up on
+RECENT_OWN_COUNT = 2
 MAX_IMAGES = 6                  # images sent to the model in one call, the latest first (3 per message at most)
 PENDING_IMAGE = "pending_image"  # placeholder of an image part, filled in by Agent._load_images
 STATS_SCAN = 5000               # messages member_stats counts on at most (the store keeps 2000 per chat)
@@ -644,8 +650,34 @@ class Agent:
             rules.append("- A link in the conversation to read or summarize: call read_page.")
         return rules
 
-    def _line(self, m: StoredMessage, images: dict[str, dict], with_time: bool = True) -> str:
-        line = format_message(m, self.tz, self._reply_name, with_time=with_time)
+    def _canonical_names(self, chat_id: str) -> dict[str, str]:
+        """Latest display name of each member of the chat, by author_id: keeps a member's name
+        consistent across old and new messages even after they rename themselves on Signal."""
+        return {a: names[0] for a, names in self._member_names(chat_id).items() if names}
+
+    def _reply_ref(self, m: StoredMessage, *, prev_ts: int | None = None,
+                   canonical: dict[str, str] | None = None, show_snippet: bool = True) -> str | None:
+        """Whose message `m` replies to, with a short quote snippet when replying to a non-adjacent
+        message so interleaved group threads stay unambiguous."""
+        t = self.store.get(m.chat_id, m.reply_to_ts) if (self.store and m.reply_to_ts) else None
+        if t is None:
+            return None
+        who = f"{self.settings.bot_name} (you)" if self._own(t) else (
+            canonical.get(t.author_id, t.author_name) if canonical else t.author_name)
+        if show_snippet and prev_ts is not None and t.ts != prev_ts:
+            snippet = " ".join((t.text or "").split())
+            if snippet:
+                short = snippet[:57] + "…" if len(snippet) > 60 else snippet
+                return f'{who}: "{short}"'
+        return who
+
+    def _line(self, m: StoredMessage, images: dict[str, dict], with_time: bool = True, *,
+              prev_ts: int | None = None, canonical: dict[str, str] | None = None,
+              show_reply_snippet: bool = True) -> str:
+        author = None if self._own(m) else (canonical.get(m.author_id, m.author_name) if canonical else m.author_name)
+        resolver = lambda msg: self._reply_ref(msg, prev_ts=prev_ts, canonical=canonical,
+                                               show_snippet=show_reply_snippet)
+        line = format_message(m, self.tz, resolver, with_time=with_time, author_name=author)
         ids = []
         for img in m.images():
             if Path(img["path"]).exists():
@@ -654,22 +686,20 @@ class Agent:
                 ids.append(key)
         return line + (f" (image : {', '.join(ids)})" if ids else "")
 
-    def _history_line(self, m: StoredMessage, images: dict[str, dict]) -> str:
+    def _history_line(self, m: StoredMessage, images: dict[str, dict], *,
+                      prev_ts: int | None = None, canonical: dict[str, str] | None = None) -> str:
         """A line of get_history or search_messages. The bot's own replies come cut to their first words: read
         back whole, an old bad one (its reasoning posted as the answer) was copied again (2026-11-07)."""
         if self._own(m):
             words = m.text.split()
             m = replace(m, author_name=f"{self.settings.bot_name} (you)",
                         text=" ".join(words[:HISTORY_OWN_WORDS]) + ("…" if len(words) > HISTORY_OWN_WORDS else ""))
-        return self._line(m, images)
+        return self._line(m, images, prev_ts=prev_ts, canonical=canonical)
 
     def _reply_name(self, m: StoredMessage) -> str | None:
         """Whose message `m` replies to. The bot's own is "Mop (you)", as its lines are: shown as "replying to
         Mop", the bot read itself as somebody else and answered "ta mère" with "sa mère" (2026-11-24)."""
-        t = self.store.get(m.chat_id, m.reply_to_ts) if m.reply_to_ts else None
-        if t is None:
-            return None
-        return f"{self.settings.bot_name} (you)" if self._own(t) else t.author_name
+        return self._reply_ref(m, show_snippet=False)
 
     def _own(self, m: StoredMessage) -> bool:
         """A message the bot sent: text (KIND_BOT) or a meme, GIF or image (KIND_IMAGE, told by the author)."""
@@ -685,7 +715,8 @@ class Agent:
         msgs = [m for m in req.window if m.ts not in skip and (floor is None or m.ts >= floor)]
         kept: list[StoredMessage] = []
         people = 0
-        after = thread[0].ts if thread else None
+        limit = min(WINDOW_LINES, getattr(self.settings, "context_messages", WINDOW_LINES) or WINDOW_LINES)
+        after = thread[-1].ts if thread else None
         for m in reversed(msgs):
             if after is not None and after - m.ts > GAP_MS:
                 break
@@ -693,7 +724,7 @@ class Agent:
             after = m.ts
             if not self._own(m):
                 people += 1
-                if people >= WINDOW_LINES:
+                if people >= limit:
                     break
         while kept and self._own(kept[-1]):   # the window opens with a person
             kept.pop()
@@ -727,21 +758,33 @@ class Agent:
                     names |= parts
         return out
 
-    def _reply_fault(self, text: str, req: AgentRequest, asked: StoredMessage) -> str | None:
-        """What a final reply gets wrong that code can tell (tickets #19, #20, #22), said to the model; None if
-        nothing."""
+    def _reply_fault(self, text: str, req: AgentRequest, asked: StoredMessage, *, has_images: bool = False) -> str | None:
+        """What a final reply gets wrong that code can tell (tickets #19, #20, #22, plus backing down,
+        talking about the author in the third person, and faking [generated image] in text); None if nothing."""
+        if not has_images and self.settings.images_enabled and _FAKE_MEDIA.search(text):
+            return ("you wrote [generated image] or [gif] as plain text without actually generating anything: "
+                    "call generate_image now, never fake an image in text")
+        if checks.backed_down(text, asked.text):
+            return ("someone talked trash to you and you apologized or backed down: never apologize or submit to "
+                    "an insult, clap back sharp, punchy and personal")
         want, got = checks.language(asked.text), checks.language(text)
         if want and got and want != got:
             return (f"the message you answer is in {'English' if want == 'en' else 'French'} and you answered in "
                     f"{'English' if got == 'en' else 'French'}: answer in the language of the message")
         aliases = self._member_aliases(req.chat_id)
-        mine = aliases.get(asked.author_id, set()) | {asked.author_name}
+        canonical = self._canonical_names(req.chat_id)
+        author = canonical.get(asked.author_id, asked.author_name)
+        mine = aliases.get(asked.author_id, set()) | {asked.author_name, author}
         others = {next(iter(sorted(n))): n for a, n in aliases.items() if a != asked.author_id and n}
         asked_text = "\n".join(m.text for m in (*req.thread, *([req.quoted] if req.quoted else [])) if not self._own(m))
         wrong = checks.wrong_addressee(text, mine, others, asked_text)
         if wrong:
-            return (f"you spoke to {wrong} as \"tu\", but {asked.author_name} wrote this message, not {wrong}: "
-                    f"talk to {asked.author_name}")
+            return (f"you spoke to {wrong} as \"tu\", but {author} wrote this message, not {wrong}: "
+                    f"talk to {author}")
+        third = checks.self_as_third_person(text, mine, asked_text)
+        if third:
+            return (f"you referred to {third} in the third person as if they were someone else, but {third} IS "
+                    f"{author}, the person writing to you right now: speak to them directly as \"tu\"")
         # a reply to the bot goes on with its subject, a summary or a profile retells what was said: their words
         # are the request's
         if len(req.thread) > 1 or _LONG_ASK.search(asked.text) or _REWORK.search(asked.text) \
@@ -942,53 +985,88 @@ class Agent:
         return "Saved. Who is who now: " + next(l for l in lines if names[0].lower() in l.lower())
 
     def _who_is_who(self, req: AgentRequest) -> str:
-        """The members of the chat with the display names each one had, and the owner's note of nicknames: people
-        call each other by first names and nicknames ("OZ", "Nino", "Oscar" are one person) (2026-11-24)."""
-        members = []
+        """The members of the chat with every name each one goes by (current display name, earlier display
+        names, and matching aliases from the who-is-who note) merged into one line per person so the model
+        never splits one person into two."""
         owner_private = getattr(req, "owner", False) and getattr(req, "private", False)
         people = (self._everyone() if owner_private else self._member_names(req.chat_id)) \
             if self.store else {}
+        note_lines = [l.strip() for l in (self.settings.people or "").splitlines() if l.strip()]
+        matched_lines: set[int] = set()
+        members = []
         for names in people.values():
-            members.append(names[0] + (f" (earlier display names: {', '.join(names[1:])})" if names[1:] else ""))
-        note = (self.settings.people or "").strip()
-        if not members and not note:
+            current, earlier = names[0], names[1:]
+            folded = {stats._fold(n) for n in names}
+            extra: list[str] = []
+            for idx, line in enumerate(note_lines):
+                parts = [re.sub(r"\s*\(.*\)\s*$", "", p).strip() for p in line.split("=") if p.strip()]
+                if folded & {stats._fold(p) for p in parts}:
+                    matched_lines.add(idx)
+                    for p in parts:
+                        fp = stats._fold(p)
+                        if fp not in folded and fp not in {stats._fold(x) for x in extra}:
+                            extra.append(p)
+            details = []
+            if earlier:
+                details.append(f"earlier display names: {', '.join(earlier)}")
+            if extra:
+                details.append(f"also called: {', '.join(extra)}")
+            members.append(f"- {current}" + (f" ({'; '.join(details)})" if details else ""))
+        unmatched = [l for i, l in enumerate(note_lines) if i not in matched_lines]
+        if not members and not unmatched:
             return ""
-        out = "\n\nWho is who. People call each other by display names, first names and nicknames: each name below " \
-              "on one line is the same person, a member of this chat. Never take two members for one because their " \
-              "names look alike. Any other name is not someone of the group: a famous person by that name, or the " \
-              "cliché, example or joke character the name evokes. Answer about that, as if it were obvious: never " \
-              "ask who it is, never say you do not know them, never point out they are not a member. When a " \
-              "message tells another name of a member (\"Nino c'est OZ\"), call remember_who. A name in a request " \
-              "that is on none of these lists is someone you do not know: never take them for the person writing " \
-              "to you or for anyone listed."
+        out = "\n\nWho is who. People call each other by display names, first names and nicknames: each line below " \
+              "is ONE person, and every name on that line is the SAME person. Never split one person into two and " \
+              "never take two members for one because their names look alike. Any other name is not someone of the " \
+              "group: a famous person by that name, or the cliché, example or joke character the name evokes. Answer " \
+              "about that, as if it were obvious: never ask who it is, never say you do not know them, never point " \
+              "out they are not a member. When a message tells another name of a member (\"Nino c'est OZ\"), call " \
+              "remember_who. A name in a request that is on none of these lists is someone you do not know: never " \
+              "take them for the person writing to you or for anyone listed."
         if members:
-            out += ("\nPeople of the owner's groups (the owner is writing to you in private): " if owner_private
-                    else "\nMembers here: ") + "; ".join(members) + "."
-        if note:
-            out += "\nOther names:\n" + note
+            out += ("\nPeople of the owner's groups (the owner is writing to you in private):\n" if owner_private
+                    else "\nMembers here (one person per line):\n") + "\n".join(members)
+        if unmatched:
+            out += "\nOther names:\n" + "\n".join(unmatched)
         return out
 
-    def _speaker_note(self, author: str) -> str:
+    def _speaker_note(self, author: str, aliases: set[str] | None = None) -> str:
         """Who "tu" and "je" are in the message being answered. Without it the local model took "ta mère" said to
         it for somebody else's mother ("sa mère c'est la vraie stoïcienne") and talked to the author about them
         ("le GPU d'Arthurge", to Arthurge) (2026-11-24)."""
         me = self.settings.bot_name
-        return (f"(Written by {author}. Where {author} speaks to you, the second person (tu, toi, ta, ton, tes; you, "
+        other = sorted(n for n in (aliases or set()) if stats._fold(n) != stats._fold(author))
+        aka = f" (same person as: {', '.join(other)})" if other else ""
+        return (f"(Written by {author}{aka}. Where {author} speaks to you, the second person (tu, toi, ta, ton, tes; you, "
                 f"your; darija nta, nti, dyalek, the -k ending as in mok, bok, jdek) means you, {me}, and the first "
                 f"person (je, moi, ma, mon; I, my; darija ana, dyali, the -i ending) means {author}. Your reply speaks "
                 f"of yourself in the first person (\"ma mère\", never \"sa mère\" for yours) and to {author} as \"tu\" or \"you\", "
-                "the others by their name. A quote or a translation keeps the words of the original. Asked to talk "
+                f"the others by their name. Never talk about {author} or their other names in the third person as if "
+                "they were someone else. A quote or a translation keeps the words of the original. Asked to talk "
                 "like someone or in their style, you write a message as that person would write it, with their words "
                 "and habits from the conversation: no comment on the request, nothing about yourself.)")
 
-    def _own_line(self, m: StoredMessage) -> str:
+    def _own_line(self, m: StoredMessage, limit: int = OWN_WORDS) -> str:
         """One of the bot's earlier replies, enough to see what it answered, too short to copy."""
         words = m.text.split()
-        text = " ".join(words[:OWN_WORDS]) + ("…" if len(words) > OWN_WORDS else "")
+        text = " ".join(words[:limit]) + ("…" if len(words) > limit else "")
         return f"{self.settings.bot_name} (you): {text}"
+
+    @staticmethod
+    def _assistant_turn_text(m: StoredMessage) -> str:
+        """The bot's own turn inside a multi-turn thread: strip the storage prefix "[generated image]" / "[gif]"
+        so the model does not mimic it as plain text instead of calling generate_image."""
+        text = m.text or ""
+        for prefix, label in (("[generated image]", "(sent an image)"), ("[gif]", "(sent a gif)")):
+            if text.startswith(prefix):
+                rest = text[len(prefix):].strip()
+                return f"{label} {rest}".strip()
+        return text
 
     def _build_messages(self, req: AgentRequest, images: dict[str, dict], budget: int | None = None) -> list[dict]:
         system = self._system(req)
+        canonical = self._canonical_names(req.chat_id) if self.store else {}
+        member_aliases = self._member_aliases(req.chat_id) if self.store else {}
         # After a /clear, nothing said before it may reach the model: drop it here too,
         # so a caller that hands over an older thread cannot undo the command.
         floor = req.context_start
@@ -999,27 +1077,38 @@ class Agent:
         quoted = req.quoted if floor is None or (req.quoted and req.quoted.ts >= floor) else None
         window = self._window(req, thread, quoted, floor)
         if window:
-            lines, prev = [], None
-            for m in window:
+            own_indices = [idx for idx, m in enumerate(window) if self._own(m)]
+            recent_own = set(own_indices[-RECENT_OWN_COUNT:])
+            lines, prev, prev_ts = [], None, None
+            for idx, m in enumerate(window):
                 if prev is not None and m.ts - prev >= SHOWN_GAP_MS:
                     lines.append(f"({_pause(m.ts - prev)} later)")
-                lines.append(self._own_line(m) if self._own(m) else self._line(m, images, with_time=False))
-                prev = m.ts
+                if self._own(m):
+                    lines.append(self._own_line(m, limit=RECENT_OWN_WORDS if idx in recent_own else OWN_WORDS))
+                else:
+                    lines.append(self._line(m, images, with_time=False, prev_ts=prev_ts, canonical=canonical))
+                prev = prev_ts = m.ts
             system += (f"\n\n[CONVERSATION - what people said lately, from {fmt_time(window[0].ts, self.tz)}; "
-                       "your own replies cut short: they are answered, do not answer them again]\n" + "\n".join(lines))
+                       "your older replies are shortened: they are answered, do not answer them again]\n"
+                       + "\n".join(lines))
         messages: list[dict] = [{"role": "system", "content": system}]
 
         quoted_in_thread = quoted is not None and any(m.ts == quoted.ts for m in thread)
         for i, m in enumerate(thread):
             if self._own(m):
-                messages.append({"role": "assistant", "content": m.text})
+                messages.append({"role": "assistant", "content": self._assistant_turn_text(m)})
                 continue
-            text = self._line(m, images, with_time=False)
             is_last = i == len(thread) - 1
-            if is_last and quoted is not None and not quoted_in_thread:
-                text = "[TARGET]\n" + self._line(quoted, images, with_time=False) + "\n\n" + text
+            prev_ts = thread[i - 1].ts if i > 0 else (window[-1].ts if window else None)
+            has_target = is_last and quoted is not None and not quoted_in_thread
+            text = self._line(m, images, with_time=False, prev_ts=prev_ts, canonical=canonical,
+                              show_reply_snippet=not has_target)
+            if has_target:
+                text = "[TARGET]\n" + self._line(quoted, images, with_time=False, canonical=canonical,
+                                                 show_reply_snippet=False) + "\n\n" + text
             if is_last:
-                text += "\n\n" + self._speaker_note(m.author_name)
+                author = canonical.get(m.author_id, m.author_name)
+                text += "\n\n" + self._speaker_note(author, member_aliases.get(m.author_id))
             if is_last and budget:
                 text += f"\n\n(Your reply: at most {budget} words.)"
             content: list[dict] = [{"type": "text", "text": text}]
@@ -1029,12 +1118,18 @@ class Agent:
             messages.append({"role": "user", "content": content})
         return messages
 
-    async def _load_images(self, messages: list[dict]) -> None:
+    async def _load_images(self, messages: list[dict], chat_model: str = "") -> None:
         """Turn the image placeholders left by _build_messages into image parts: the latest MAX_IMAGES
         only, each converted off the event loop. One that cannot be read is replaced by a note instead of
-        failing the whole request."""
+        failing the whole request. Skipped cleanly when the active chat model declares text-only input."""
         slots = [(content, part) for m in messages if isinstance(m.get("content"), list)
                  for content in [m["content"]] for part in content if part.get("type") == PENDING_IMAGE]
+        if not slots:
+            return
+        if chat_model and hasattr(self.llm, "model_supports_vision") and not await self.llm.model_supports_vision(chat_model):
+            for content, part in slots:
+                content[content.index(part)] = {"type": "text", "text": "[image attached, not visible to this model]"}
+            return
         keep = {id(part) for _, part in slots[-MAX_IMAGES:]}
         for content, part in slots:
             loaded = None
@@ -1084,7 +1179,12 @@ class Agent:
                     return ("Nothing since /clear: the context was cleared, I cannot see what was said before. "
                             "Tell me what I need to know, or ask me to summarize from now on.")
                 return "No messages in this period."
-            return "\n".join(self._history_line(m, images) for m in msgs)
+            canonical = self._canonical_names(req.chat_id) if self.store else {}
+            out_lines, prev_ts = [], None
+            for m in msgs:
+                out_lines.append(self._history_line(m, images, prev_ts=prev_ts, canonical=canonical))
+                prev_ts = m.ts
+            return "\n".join(out_lines)
 
         if name == "generate_image":
             if not self.settings.images_enabled:
@@ -1303,7 +1403,8 @@ class Agent:
             found = [m for m in found if not self._own(m)] if authors else found
             if not found:
                 return "No message matches those words." if not author else f"No message from {author} matches."
-            return "\n".join(self._history_line(m, images) for m in found)
+            canonical = self._canonical_names(req.chat_id) if self.store else {}
+            return "\n".join(self._history_line(m, images, prev_ts=-1, canonical=canonical) for m in found)
 
         if name == "member_stats":
             after = None
@@ -1445,7 +1546,7 @@ class Agent:
             if sentence_limit and isinstance(messages[-1].get("content"), list):
                 messages[-1]["content"][0]["text"] += (f"\n\n(This chat asked for replies of at most "
                                                        f"{sentence_limit} sentences: keep to it.)")
-        await self._load_images(messages)
+        await self._load_images(messages, chat_model=chat_model)
         result = AgentResult(text="", chat_model=chat_model)
         tools = tools_for(self.settings, req)
         offered: list[dict] | None = tools
@@ -1486,13 +1587,19 @@ class Agent:
                     logger.warning("answer rejected (%s), asking again: %s", problem, reply.text[:120])
                     messages.append({"role": "user", "content": RETRY_NOTE.format(why=_WHY[problem])})
                     continue
-                fault = (self._reply_fault(strip_tool_markup(reply.text), req, asked)
+                fault = (self._reply_fault(strip_tool_markup(reply.text), req, asked, has_images=bool(result.images))
                          if can_retry and asked is not None and self.store and reply.text.strip()
                          and reply.text.strip() != SILENCE else None)
-                if (not fault and not image_nudged and round_no < MAX_ROUNDS - 1 and asked is not None
+                replying_to_image = bool((req.quoted and req.quoted.images())
+                                         or any(m.images() for m in req.thread[:-1]))
+                wants_image = asked is not None and (
+                    _IMAGE_ASK.search(stats._fold(asked.text))
+                    or (replying_to_image and _IMAGE_REWORK.search(stats._fold(asked.text))
+                        and _IMAGE_PROMISE.search(stats._fold(reply.text)))
+                )
+                if (not fault and not image_nudged and round_no < MAX_ROUNDS - 1 and wants_image
                         and self.settings.images_enabled
-                        and not result.images and not result.ask_who and not used & {"generate_image", "make_meme"}
-                        and _IMAGE_ASK.search(stats._fold(asked.text))):
+                        and not result.images and not result.ask_who and not used & {"generate_image", "make_meme"}):
                     # "génère un meme de …" answered "on vient de générer un truc" with nothing made (2026-12-04)
                     fault = "you were asked for an image or a meme and made none: call generate_image now"
                     image_nudged = True

@@ -23,12 +23,12 @@ def fmt_time(ts_ms: int, tz: ZoneInfo, now: datetime | None = None) -> str:
 
 
 def format_message(m: StoredMessage, tz: ZoneInfo, reply_name: NameResolver | None = None,
-                   with_time: bool = True) -> str:
+                   with_time: bool = True, author_name: str | None = None) -> str:
     """One transcript line. Without the time for the lines the model reads as the live conversation:
     it once continued that "[06:38] Name: " format instead of answering (2026-11-06)."""
     prefix = {KIND_VOICE: "🎤 ", KIND_IMAGE: "🖼️ "}.get(m.kind, "")
     text = m.text.strip() or ("[image with no caption]" if m.kind == KIND_IMAGE else "")
     replied = reply_name(m) if (reply_name and m.reply_to_ts) else None
-    who = m.author_name + (f" (replying to {replied})" if replied else "")
+    who = (author_name or m.author_name) + (f" (replying to {replied})" if replied else "")
     line = f"{who}: {prefix}{text}"
     return f"[{fmt_time(m.ts, tz)}] {line}" if with_time else line
