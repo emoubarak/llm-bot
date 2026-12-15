@@ -329,11 +329,17 @@ class OpenRouter:
             candidates = [chosen]
         saw_modalities = False
         for cid in candidates:
-            mods = ((by_id.get(cid) or {}).get("architecture") or {}).get("input_modalities")
+            entry = by_id.get(cid) or {}
+            mods = (entry.get("architecture") or {}).get("input_modalities")
             if mods:
-                saw_modalities = True
                 if "image" in mods:
                     return True
+                # llama-swap's defaultProber (upstream="openai-compatible", e.g. Strata) never probes
+                # vision and reports ["text"] by default unless capabilities.in is set in config.yaml.
+                upstream = ((entry.get("meta") or {}).get("llamaswap") or {}).get("upstream")
+                if upstream == "openai-compatible":
+                    continue
+                saw_modalities = True
         return not saw_modalities
 
     async def chat(

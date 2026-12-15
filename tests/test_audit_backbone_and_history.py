@@ -130,8 +130,12 @@ async def test_model_supports_vision_reads_local_llama_swap_modalities():
         if request.url.path == "/v1/models":
             return httpx.Response(200, json={"data": [
                 {"id": "local-model", "meta": {"llamaswap": {"type": "selector", "targets": ["qwen4-text", "qwen4-vl"]}}},
-                {"id": "qwen4-text", "architecture": {"input_modalities": ["text"]}, "status": {"value": "loaded"}},
+                {"id": "qwen4-text", "architecture": {"input_modalities": ["text"]},
+                 "meta": {"llamaswap": {"type": "model", "upstream": "llama-server"}}, "status": {"value": "loaded"}},
                 {"id": "qwen4-vl", "architecture": {"input_modalities": ["text", "image"]}, "status": {"value": "unloaded"}},
+                # llama-swap's defaultProber reports ["text"] for openai-compatible backends (e.g. Strata) without probing vision
+                {"id": "strata-unconfigured", "architecture": {"input_modalities": ["text"]},
+                 "meta": {"llamaswap": {"type": "model", "upstream": "openai-compatible"}}, "status": {"value": "loaded"}},
             ]})
         return httpx.Response(404)
 
@@ -139,6 +143,7 @@ async def test_model_supports_vision_reads_local_llama_swap_modalities():
     llm = OpenRouter("", base_url="http://127.0.0.1:8089/v1", local=True, client=client)
     assert await llm.model_supports_vision("local-model") is False
     assert await llm.model_supports_vision("qwen4-vl") is True
+    assert await llm.model_supports_vision("strata-unconfigured") is True
     assert await llm.model_supports_vision("unknown-model") is True
     await llm.close()
 
