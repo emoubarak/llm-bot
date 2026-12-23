@@ -256,6 +256,10 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
   .kb .savebar{bottom:0}
   .kb .app.dirty main,.kb main{padding-bottom:110px}
 }
+/* framed by a launcher: it shows the app's name and switches the theme */
+.in-hub .side .brand,.in-hub .install-slot,.in-hub [aria-label="Switch between light and dark theme"]{display:none}
+.in-hub .side nav{margin-top:0}
+details.all-tools summary{cursor:pointer;color:var(--mut);font-size:13px;padding:10px 0 2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (prefers-reduced-transparency:reduce){.side,.savebar .in{backdrop-filter:none;-webkit-backdrop-filter:none}}
 </style>
@@ -378,6 +382,20 @@ function toggleTheme() {
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem("admin-theme", next); } catch (e) { /* ignore */ }
   syncThemeColor();
+}
+
+/* ---------- framed by a launcher (ADMIN_FRAME_ANCESTORS) ---------- */
+// Class in-hub (the launcher already shows the app and owns the theme), and the launcher's theme, never saved.
+const HUB_ORIGINS = "__FRAME_ORIGINS__".split(" ").filter(o => o.startsWith("http"));
+if (window.top !== window) {
+  document.documentElement.classList.add("in-hub");
+  addEventListener("message", e => {
+    if (!HUB_ORIGINS.includes(e.origin) || !e.data || e.data.hub !== "theme") return;
+    if (e.data.theme === "light" || e.data.theme === "dark") document.documentElement.dataset.theme = e.data.theme;
+    else delete document.documentElement.dataset.theme;
+    syncThemeColor();
+  });
+  for (const o of HUB_ORIGINS) parent.postMessage({ hub: "ready" }, o);
 }
 
 /* ---------- libellés des réglages ---------- */
@@ -576,6 +594,7 @@ function secretField(key, opts = {}) {
 /* ---------- pages ---------- */
 function statCard(k, v, s, extra) { return h("div", { class: "card stat" }, h("div", { class: "k" }, k), h("div", { class: "v num" }, v), s ? h("div", { class: "s" }, s) : null, extra || null); }
 
+let toolsListOpen = false;
 function pageOverview() {
   const st = S.status;
   const sig = signal;
@@ -592,10 +611,16 @@ function pageOverview() {
     statCard("In the database", plural(st.messages, "message", "messages"), plural(st.chats, "conversation", "conversations") + " · last: " + ago(st.last_message_ts)),
     statCard("Bot cost", money(st.cost_24h), "over 24 h · " + money(st.cost_30d) + " over 30 days"),
     statCard("Running for", duration(st.uptime_seconds), "The bot is called \u201c" + st.bot_name + "\u201d")));
-  const missing = S.tools.filter(t => !t.locked && !t.working && t.enabled && t.reason);
-  out.push(h("div", { class: "card" }, h("h3", null, "Tools"), h("p", { class: "lead" }, "What the bot can do right now (grey: off). Tap a tool to open it."),
-    h("div", { class: "row", style: "gap:12px 8px;margin-top:12px" }, S.tools.map(t => h("button", { class: "pill pill-btn " + (t.locked || t.working ? "ok" : t.enabled ? "warn" : "idle"), type: "button", onclick: () => openTool(t.name) }, t.label))),
-    missing.length ? h("div", { style: "display:grid;gap:4px;margin-top:12px" }, missing.map(t => h("p", { class: "help" }, h("b", { style: "color:var(--warn);font-weight:600" }, t.label + ": "), t.reason))) : null));
+  const missing = S.tools.filter(t => !t.locked && !t.working && t.enabled);
+  const off = S.tools.filter(t => !t.locked && !t.enabled).length;
+  const pill = t => h("button", { class: "pill pill-btn " + (t.locked || t.working ? "ok" : t.enabled ? "warn" : "idle"), type: "button", onclick: () => openTool(t.name) }, t.label);
+  const pills = list => h("div", { class: "row", style: "gap:12px 8px;margin-top:10px" }, list.map(pill));
+  // calm tools are one line; only those that do not work stand out
+  out.push(h("div", { class: "card" }, h("h3", null, "Tools"),
+    h("p", { class: "lead" }, S.tools.filter(t => t.locked || t.working).length + " working" + (off ? " · " + off + " off" : "") + (missing.length ? " · " + missing.length + " limited" : "")),
+    missing.length ? pills(missing) : null,
+    missing.length ? h("div", { style: "display:grid;gap:4px;margin-top:12px" }, missing.filter(t => t.reason).map(t => h("p", { class: "help" }, h("b", { style: "color:var(--warn);font-weight:600" }, t.label + ": "), t.reason))) : null,
+    h("details", { class: "all-tools", open: toolsListOpen, ontoggle: e => { toolsListOpen = e.target.open; } }, h("summary", null, "All " + S.tools.length + " tools"), pills(S.tools))));
   return out;
 }
 
@@ -828,7 +853,7 @@ function pageBehavior() {
 }
 
 const PAGES = [  // id, title, line under it, page, label in the phone's tab bar
-  ["overview", "Overview", "Where the bot stands, at a glance.", pageOverview, "Overview"],
+  ["overview", "Status", "Where the bot stands, at a glance.", pageOverview, "Status"],
   ["provider", "Provider", "Who writes the bot's replies, and with which key.", pageProvider, "Provider"],
   ["tools", "Tools", "What the bot is allowed to do.", pageTools, "Tools"],
   ["people", "People", "A photo per person, for their face in the images and memes the bot makes.", pagePeople, "People"],

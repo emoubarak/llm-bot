@@ -9,6 +9,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import html
 import io
 import json
 import logging
@@ -632,7 +633,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            # the page takes its theme from these origins when one of them frames it
+            origins = FRAME_ANCESTORS.removeprefix("'self'").strip()
+            self._send(200, PAGE.read_bytes().replace(b"__FRAME_ORIGINS__", html.escape(origins).encode()), "text/html; charset=utf-8")
             return
         if path == "/healthz":
             self._json(200, {"ok": True})

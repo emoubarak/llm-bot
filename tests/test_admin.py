@@ -101,6 +101,14 @@ def test_logout_ends_the_session(admin):
     assert httpx.get(admin.base + "/api/state", cookies={"signalbot_admin": "gone"}).status_code == 401
 
 
+def test_the_page_learns_which_origins_may_set_its_theme(admin, monkeypatch):
+    assert "__FRAME_ORIGINS__" not in httpx.get(admin.base + "/").text
+    monkeypatch.setattr("llmbot.admin.FRAME_ANCESTORS", "'self' https://launcher.example:8531")
+    r = httpx.get(admin.base + "/")
+    assert 'HUB_ORIGINS = "https://launcher.example:8531"' in r.text
+    assert "frame-ancestors 'self' https://launcher.example:8531" in r.headers["content-security-policy"]
+
+
 def test_responses_carry_security_headers(admin):
     r = httpx.get(admin.base + "/")
     csp = r.headers["content-security-policy"]
