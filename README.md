@@ -25,7 +25,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "Jarvis combine our two photos" | Picks the images it saw in the conversation and combines them |
 | "Jarvis answer as a philosopher" | Adopts one of your personas (see below) |
 | (a deploy of a followed project) | Tells the group what changed: "🧪 app · test" then one line per visible change, "🚀 app · prod" once it is live |
-| (a new version of a followed app on Google Play or the App Store) | "📱 app · nouvelle version Android" (the note is written in French), with what changed since the previous one. Only a `release-android*` / `release-ios*` run whose upload step names the production track or App Review: internal and TestFlight builds reach testers only |
+| (a new version of a followed app on Google Play or the App Store) | A "📱 app" note (in French) saying a new Android or iOS version is out, with what changed since the previous one. Only a `release-android*` / `release-ios*` run whose upload step names the production track or App Review: internal and TestFlight builds reach testers only |
 | "Jarvis what changed in prod this week?" (in a group with deploy updates) | Reads that group's repositories on GitHub (`what_changed`): the deploys of the period with their changes, and the app versions sent to the stores |
 | "Jarvis how much did you cost this month?" | Reports its spend |
 | "Jarvis who won last night?", "Jarvis what is the weather in Lyon tomorrow?" | Searches the web or asks the weather service, then answers from what it found |
