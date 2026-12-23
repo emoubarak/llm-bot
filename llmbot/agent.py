@@ -326,8 +326,8 @@ RANK_MEMBERS_TOOL = {"type": "function", "function": {
                    "messages by meaning and returns, per member, how much of what they write is close to X (a share, "
                    "so writing more does not win) and their closest messages quoted, for you to judge.",
     "parameters": {"type": "object", "properties": {
-        "trait": {"type": "string", "description": "The trait, in a few words, in French, spelled out: \"musulman "
-                                                  "pratiquant, très religieux\", \"gay\", \"obsédé par le démiurge\"."},
+        "trait": {"type": "string", "description": "The trait, in a few words, in French, spelled out: \"très sportif, "
+                                                  "va à la salle\", \"fan de foot\", \"obsédé par le démiurge\"."},
     }, "required": ["trait"]},
 }}
 MEMBER_STATS_TOOL = {"type": "function", "function": {
@@ -1441,7 +1441,7 @@ class Agent:
             if not self.settings.embed_model:
                 return "This tool is not set up (no embedding model)."
             members = {a: n[0] for a, n in self._member_names(req.chat_id).items()}
-            # "Mop qui est le plus gay" holds the trait word and says nothing about its author
+            # "Mop qui est le plus sportif" holds the trait word and says nothing about its author
             msgs = [m for m in self.store.recent(req.chat_id, STATS_SCAN, before_ts=req.thread[-1].ts,
                                                  after_ts=req.context_start)
                     if not self._own(m) and not _WHO_IS_MOST.search(m.text or "")]

@@ -1,4 +1,4 @@
-"""Voice notes on a local speech server (TRANSCRIBE_BASE_URL, NeMo Parakeet on minisforum, 2026-11-07),
+"""Voice notes on a local speech server (TRANSCRIBE_BASE_URL, NeMo Parakeet on a home PC, 2026-11-07),
 OpenRouter only as a fallback."""
 from __future__ import annotations
 

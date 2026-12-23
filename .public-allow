@@ -1,1 +1,1 @@
-# Exceptions du pre-push des dépôts publics (~/.claude/learn/git-hooks/pre-push) : une expression par ligne.
+# Exceptions for the public repository pre-push check: one regular expression per line.

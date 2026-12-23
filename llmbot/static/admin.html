@@ -421,7 +421,7 @@ const DEF = {
   max_output_tokens: ["Maximum reply length", "In tokens (about three quarters of a word). Doubled once if the reply is cut off."],
   describe_images: ["Describe received images", "The bot summarises each image so it can summarise conversations better. One extra request per image."],
   gpu_pause: ["Pause while the GPU is busy", "When the GPU serves something other than a language model (face swap, render, a borrowed RTX), the bot stops calling the model and answers every message addressed to it with the pause message below. When the GPU is free again it says the back message, in the chats where it had paused."],
-  gpu_busy_url: ["GPU status address", "Where the bot asks whether the GPU is busy (answers {\"busy\": true or false}). On the minisforum: the Local inference page, /api/gpu-busy. Empty = never paused.", "http://100.64.0.10:8435/api/gpu-busy"],
+  gpu_busy_url: ["GPU status address", "Where the bot asks whether the GPU is busy (answers {\"busy\": true or false}). Empty = never paused.", "http://127.0.0.1:8435/api/gpu-busy"],
   announce_startup: ["Tell the owner at startup", "A private message at every restart, with the model in use."],
   attachment_retention_days: ["Keep attachments (days)", "Images and voice notes older than this are deleted at startup."],
   personality: ["Personality", "The bot's character, given to the model with every request. Tone, how far it goes, what it never does. Written in English works best, the bot still answers in the group's language."],

@@ -1,11 +1,11 @@
 """Who is the most <something> in the group, by meaning (owner, 2026-11-29: "il se base sur les occurrences plus
-que sur le sens"). Asked "qui est le plus muslim / gay / démiurgique", the bot counted words with member_stats, and
+que sur le sens"). Asked "qui est le plus sportif / démiurgique", the bot counted words with member_stats, and
 the member who writes three times more than the others came first every time.
 
 Each member's messages are embedded once (an embedding server: EmbeddingGemma on llama-swap, kept in the database),
 the trait is embedded as a query, and for every member the tool returns the share of their own messages that are
 among the closest to the trait (a rate, so writing more does not win) and their closest messages, quoted: the model
-then judges what those messages mean (a joke about religion is not piety)."""
+then judges what those messages mean (a joke about sport is not practising it)."""
 from __future__ import annotations
 
 import logging

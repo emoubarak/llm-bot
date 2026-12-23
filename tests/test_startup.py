@@ -50,7 +50,7 @@ async def test_local_model_is_announced_without_loading_it():
     """No probe on llama-swap: a one-token request would load the model at every boot."""
     llm = ProbeLLM(served="qwen3.8-flash-next-q2_0")
     announcer = StartupAnnouncer(settings(local_base_url="http://x:8089/v1", chat_model="qwen3.5-4b-uncensored",
-                                            owner_number="+33639980030"), llm)
+                                            owner_number="+33700000001"), llm)
     bot = FakeBot()
 
     await announcer.handle_ready(FakeContext(bot))
@@ -64,7 +64,7 @@ async def test_local_model_is_announced_without_loading_it():
 async def test_openrouter_announcement_names_the_model_actually_served():
     llm = ProbeLLM(served="deepseek/deepseek-v4.1-flash-20261001")
     announcer = StartupAnnouncer(settings(openrouter_api_key="k", chat_model="deepseek/deepseek-v4.1-flash",
-                                          owner_number="+33639980030"), llm)
+                                          owner_number="+33700000001"), llm)
     bot = FakeBot()
 
     await announcer.handle_ready(FakeContext(bot))
@@ -76,7 +76,7 @@ async def test_openrouter_announcement_names_the_model_actually_served():
 
 async def test_announcement_says_openrouter_when_chat_is_not_local():
     announcer = StartupAnnouncer(settings(openrouter_api_key="k", chat_model="deepseek/deepseek-v4.1-flash",
-                                          owner_number="+33639980030"),
+                                          owner_number="+33700000001"),
                                  ProbeLLM(served="deepseek/deepseek-v4.1-flash"))
     bot = FakeBot()
 
@@ -89,7 +89,7 @@ async def test_announcement_says_openrouter_when_chat_is_not_local():
 async def test_probe_failure_still_announces_the_configured_name():
     """A model that is slow to load must not silence the announcement."""
     announcer = StartupAnnouncer(settings(openrouter_api_key="k", chat_model="deepseek/deepseek-v4.1-flash",
-                                           owner_number="+33639980030"),
+                                           owner_number="+33700000001"),
                                  ProbeLLM(fail=True))
     bot = FakeBot()
 
@@ -100,32 +100,32 @@ async def test_probe_failure_still_announces_the_configured_name():
 
 async def test_announcement_goes_to_owner_only_never_to_groups():
     announcer = StartupAnnouncer(
-        settings(allowed_groups=["THE SILENCER", "Family"], owner_number="+33639980030",
+        settings(allowed_groups=["Book Club", "Family"], owner_number="+33700000001",
                  local_base_url="http://x:8089/v1"),
         ProbeLLM())
     bot = FakeBot()
 
     await announcer.handle_ready(FakeContext(bot))
 
-    assert [r for r, _ in bot.sent] == ["+33639980030"]
+    assert [r for r, _ in bot.sent] == ["+33700000001"]
 
 
 async def test_owner_only_when_no_group_is_configured():
     announcer = StartupAnnouncer(
-        settings(owner_number="+33639980030", local_base_url="http://x:8089/v1"), ProbeLLM())
+        settings(owner_number="+33700000001", local_base_url="http://x:8089/v1"), ProbeLLM())
     bot = FakeBot()
 
     await announcer.handle_ready(FakeContext(bot))
 
-    assert [r for r, _ in bot.sent] == ["+33639980030"]
+    assert [r for r, _ in bot.sent] == ["+33700000001"]
 
 
 async def test_unreachable_owner_sends_nothing_and_does_not_raise():
     announcer = StartupAnnouncer(
-        settings(allowed_groups=["Family", "Dead"], owner_number="+33639980030",
+        settings(allowed_groups=["Family", "Dead"], owner_number="+33700000001",
                  local_base_url="http://x:8089/v1"),
         ProbeLLM())
-    bot = FakeBot(fail_for={"+33639980030"})
+    bot = FakeBot(fail_for={"+33700000001"})
 
     await announcer.handle_ready(FakeContext(bot))
 
@@ -150,7 +150,7 @@ def test_startup_announcement_can_be_switched_off():
 
 def test_owner_number_is_read_and_trimmed():
     env = {"SIGNAL_SERVICE": "s", "PHONE_NUMBER": "p", "OPENROUTER_API_KEY": "k"}
-    assert Settings.from_env({**env, "OWNER_NUMBER": " +33639980030 "}).owner_number == "+33639980030"
+    assert Settings.from_env({**env, "OWNER_NUMBER": " +33700000001 "}).owner_number == "+33700000001"
     assert Settings.from_env(env).owner_number == ""
 
 

@@ -1,6 +1,10 @@
 # Signal LLM Bot
 
-A bot that lives in your Signal groups. Call it by its name and say what you want: a summary of what was said, an explanation, a roast, a picture, a change to a photo, what a voice note says. No commands. The model reads the conversation, decides what to do, and uses its tools.
+An LLM bot for people who run their own Signal groups: call it by name and it summarizes the chat, explains a message, transcribes voice notes, makes or edits images, searches the web and sets reminders.
+
+[![tests](https://github.com/emoubarak/signal-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/signal-bot/actions/workflows/tests.yml)
+
+There are no commands to learn. The model reads the conversation, decides what to do and calls its tools.
 
 Runs on [OpenRouter](https://openrouter.ai) with `deepseek/deepseek-v4.1-flash` for chat and tool use, `meta/muse-image` for images, `google/gemini-3.1-flash-lite` for voice notes. All three can be changed.
 
@@ -21,7 +25,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "Jarvis combine our two photos" | Picks the images it saw in the conversation and combines them |
 | "Jarvis answer as a philosopher" | Adopts one of your personas (see below) |
 | (a deploy of a followed project) | Tells the group what changed: "🧪 app · test" then one line per visible change, "🚀 app · prod" once it is live |
-| (a new version of a followed app on Google Play or the App Store) | "📱 app · nouvelle version Android", with what changed since the previous one. Only a `release-android*` / `release-ios*` run whose upload step names the production track or App Review: internal and TestFlight builds reach testers only |
+| (a new version of a followed app on Google Play or the App Store) | "📱 app · nouvelle version Android" (the note is written in French), with what changed since the previous one. Only a `release-android*` / `release-ios*` run whose upload step names the production track or App Review: internal and TestFlight builds reach testers only |
 | "Jarvis what changed in prod this week?" (in a group with deploy updates) | Reads that group's repositories on GitHub (`what_changed`): the deploys of the period with their changes, and the app versions sent to the stores |
 | "Jarvis how much did you cost this month?" | Reports its spend |
 | "Jarvis who won last night?", "Jarvis what is the weather in Lyon tomorrow?" | Searches the web or asks the weather service, then answers from what it found |
@@ -29,13 +33,13 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "Jarvis what words does each of us say most?", "who talks the most?" | Counts it in code (messages, words, expressions, laughs per member) instead of guessing |
 | "Jarvis remind us to call the plumber tomorrow at 9" | Posts the reminder in the chat at that time, even after a restart. "What reminders are waiting?" lists them, and one can be cancelled |
 | "Jarvis make a meme about Karim being late" | Picks a classic template (Drake, Distracted Boyfriend…), writes the captions and sends the meme |
-| (the owner, in private, with a photo) "voilà Karim" | Keeps it as Karim's photo: one per person, a new one replaces it, "oublie la photo de Karim" drops it |
+| (the owner, in private, with a photo) "this is Karim" | Keeps it as Karim's photo: one per person, a new one replaces it, "forget Karim's photo" drops it |
 | (the owner, in private) "make a meme of Karim saying he's never late" | Generates it with Karim's saved photo for the face, draws the captions in code (white capitals, black outline) and posts it in Karim's group, not in private, so the group does not see it coming. "Show me first" keeps it in private |
 | "Jarvis who pays, between Karim, Lina and me?" | Draws at random (coin, dice, one of several options) instead of pretending to |
 | "Jarvis read this" + a link | Reads the page and summarises it |
 | "Jarvis we are 7, the bill is 214.60, how much each?" | Computes it exactly instead of guessing |
-| "Jarvis who is the most religious of us?" | Reads everyone's messages by meaning (needs `EMBED_MODEL`) and answers with the share of each one's messages and a quote as proof, not with who writes most |
-| "Jarvis limite-toi à deux phrases par message" | Keeps to it in that chat until told "tu peux faire des longues réponses"; "en 4 lignes" holds for that reply only |
+| "Jarvis who is the most into football?" | Reads everyone's messages by meaning (needs `EMBED_MODEL`) and answers with the share of each one's messages and a quote as proof, not with who writes most |
+| "Jarvis limit yourself to two sentences per message" | Keeps to it in that chat until told "no limit"; "4 lines max" holds for that reply only |
 | `/clear` (the owner, in any chat) | Forgets what was said before, so an old conversation stops colouring its answers |
 
 Voice notes are transcribed when they arrive, so "summarize" covers them like any other message. If the name only comes up in passing ("Jarvis crashed yesterday"), the bot stays quiet.
@@ -46,7 +50,14 @@ Personas: copy `prompts_custom.example.py` to `prompts_custom.py`. Every upperca
 
 You need Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg (voice notes and image conversion), Docker, a phone number for the bot and an OpenRouter key.
 
-1. Run [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (0.101 or newer) in json-rpc mode and link the bot's number:
+1. Get the code:
+
+   ```bash
+   git clone https://github.com/emoubarak/signal-bot.git
+   cd signal-bot
+   ```
+
+2. Run [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (0.101 or newer) in json-rpc mode and link the bot's number:
 
    ```bash
    docker run -d --name signal-rest -p 8080:8080 \
@@ -56,7 +67,7 @@ You need Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg (voice notes and
 
    Open http://127.0.0.1:8080/v1/qrcodelink?device_name=bot and scan the QR code from the Signal app signed in with the bot's number.
 
-2. Configure and run:
+3. Configure and run:
 
    ```bash
    cp .env.example .env   # SIGNAL_SERVICE, PHONE_NUMBER, BOT_NAME, OPENROUTER_API_KEY
@@ -64,7 +75,7 @@ You need Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg (voice notes and
    uv run python bot.py
    ```
 
-3. Add the bot to a group and call it by name.
+4. Add the bot to a group and call it by name.
 
 ### Running on a local model
 
@@ -114,8 +125,8 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `DISABLED_TOOLS` | empty | Tools switched off, comma separated (the admin page edits this) |
 | `WEB_TOOLS` | `true` | Offer the free tools: web search, reading a link, weather, time in another timezone, calculator |
 | `KLIPY_API_KEY` | empty | Free key from [partner.klipy.com](https://partner.klipy.com): turns on `send_gif`, reaction GIFs (empty = off) |
-| `GPU_PAUSE` | `true` | While the GPU serves something other than a language model (a borrowed RTX, a render, a face swap), the bot does not call the model: every message addressed to it gets the pause message (`msg_gpu_pause`, default « Je suis en pause clope, j'arrive »), and when the GPU is free again it says `msg_gpu_back` once in the chats it had paused in. Both messages and this switch are on the admin page |
-| `GPU_BUSY_URL` | empty | Where the bot asks whether the GPU is busy (JSON `{"busy": true\|false}`, polled every 10 s, 2 identical answers to change state). Empty = never paused. On the minisforum: the Local inference page, `http://100.64.0.10:8435/api/gpu-busy` |
+| `GPU_PAUSE` | `true` | While the GPU serves something other than a language model (a borrowed RTX, a render, a face swap), the bot does not call the model: every message addressed to it gets the pause message (`msg_gpu_pause`, French by default), and when the GPU is free again it says `msg_gpu_back` once in the chats it had paused in. Both messages and this switch are on the admin page |
+| `GPU_BUSY_URL` | empty | Where the bot asks whether the GPU is busy (JSON `{"busy": true\|false}`, polled every 10 s, 2 identical answers to change state). Empty = never paused. |
 | `LOCAL_ALSO_MODELS` | empty | Other models of the local llama-swap the bot may use when one of them is already loaded and `CHAT_MODEL` is not, instead of making llama-swap swap the GPU (e.g. `qwen3.8-27b-ablit` while another program uses it) |
 | `EMBED_MODEL`, `EMBED_BASE_URL` | empty | An embedding model (e.g. `embeddinggemma-2` on llama-swap; base URL defaults to `LOCAL_BASE_URL`): turns on `rank_members`, which answers "who is the most X" from what each member's messages mean, as a share of their messages, so the one who writes most does not win. Embeddings are kept in the database |
 | `CHANGELOG_REPO` | empty | A GitHub repository (`owner/name`, public): every ticket closed as done is announced in the groups as a satirical patch note in the bot's voice, within 10 minutes. Empty = off |
@@ -124,6 +135,7 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `WHATSAPP_CDP` | `http://127.0.0.1:9222` | For `(whatsapp)` deploy feeds: the DevTools port of ZapZap (WhatsApp Web, `QTWEBENGINE_REMOTE_DEBUGGING`) on the same machine, reached through `Network=host`. The note goes out from the WhatsApp account open there. The bot never starts ZapZap: closed or logged out, the note waits and goes at a later look (10 at most); a draft being typed in that chat also makes it wait |
 | `WHATSAPP_ACCOUNT` | empty | The WhatsApp account that posts those notes, by phone number, when ZapZap has several open (one page per account; a hidden one is driven too). Empty = the first page |
 | `GITHUB_TOKEN` | empty | Reads the repositories of `DEPLOY_FEEDS` (needed for private ones): a fine-grained token with read access to Actions and Contents, or `owner=token,owner=token` when the repositories belong to several owners (a fine-grained token covers one) |
+| `KUMA_PUSH_URL` | empty | An [Uptime Kuma](https://github.com/louislam/uptime-kuma) push URL, called every minute with the state of signal-cli |
 | `ATTACHMENT_RETENTION_DAYS` | `30` | Attachments older than this are deleted at startup |
 
 Indicative costs (OpenRouter, October 2026): a request with DeepSeek V4.1 Flash ≈ $0.0001 (the cheapest provider is picked), a one-minute voice note ≈ $0.001, an image or an edit with Muse Image $0.010. A local chat model costs nothing and its requests are reported at $0.
@@ -144,7 +156,7 @@ It is **off unless `ADMIN_TOKEN` is set** in `.env`; that value is the password.
 
 On a PC with Podman instead of Docker (systemd user units, like the rest of the machine's services), follow `deploy/local/README.md`: Quadlet units, a timer that applies every push to `main` with an automatic rollback, and the admin page over HTTPS on port 8450 (`tailscale serve`).
 
-`compose.yaml` runs signal-cli-rest-api and the bot (`docker compose up -d`; the bot's data stays in `data/`). Set `SIGNAL_BIND` in `.env` to the address the link page should listen on (default `127.0.0.1`), then link the account at `http://<SIGNAL_BIND>:8086/v1/qrcodelink?device_name=bot`.
+`compose.yaml` runs signal-cli-rest-api and the bot. It expects an existing `signal-data` volume (`docker volume create signal-data`, or the one from step 2 after stopping that container), then `docker compose up -d`; the bot's data stays in `data/`. Set `SIGNAL_BIND` in `.env` to the address the link page should listen on (default `127.0.0.1`), then link the account at `http://<SIGNAL_BIND>:8086/v1/qrcodelink?device_name=bot`.
 
 To deploy every push to `main`, add `deploy/autodeploy.sh` to the server's crontab:
 
@@ -159,7 +171,7 @@ It fast-forwards to `origin/main` and rebuilds the bot; if the new version does 
 - Every message of every allowed chat goes into SQLite (`data/bot.sqlite3`) with its Signal identity (author, timestamp, replied-to message). Names come from Signal profiles, never numbers. History survives restarts.
 - Nothing is lost while the bot is off (deploy, restart, crash) as long as signal-cli-rest-api runs with `JSON_RPC_RECEIVE_MODE=manual` (0.102 or newer, see `deploy/local/signal-rest.container`): signal-cli only fetches messages from Signal while the bot listens, so they wait on Signal's servers and arrive when it is back. Those that arrive more than `LATE_REPLY_MINUTES` late are stored and searchable but not answered. With the default mode (`on-start`), a message received while the bot is not connected is dropped.
 - Voice notes are converted with ffmpeg and transcribed on arrival; the text is stored with a 🎤 prefix. Images are kept in `data/attachments/` so they can be edited later; view-once media is not kept.
-- When the bot is addressed, the model receives: the last `CONTEXT_MESSAGES` messages with times and names, the reply chain with the bot as user/assistant turns, the message replied to as `[TARGET]`, the attached images, and its tools: `get_history` (more or older messages), `generate_image` (prompt, format, `img1`, `img2`… identifiers of images seen in the conversation as references, `people` whose saved photo is the reference for their face, and `top_text`/`bottom_text` captions drawn in code with the bundled Anton font, since an image model misspells the text it draws), `get_spend`, and, unless `WEB_TOOLS=false`, six free ones that need no account: `web_search` (DuckDuckGo through the `ddgs` package, unofficial so it can be rate limited), `read_page` (public http(s) pages only: localhost, private and link-local addresses are refused, redirects are re-checked), `get_weather` ([Open-Meteo](https://open-meteo.com), free for non-commercial use), `get_time`, `calculate` (arithmetic only, no code is evaluated, results are size-bounded) and `pick_random`, plus `make_meme` (a captioned classic template from [memegen.link](https://memegen.link), no key, one per reply, off with `WEB_TOOLS=false`; the captions are checked before generating: as many lines as the template takes, 60 characters each, about the subject of the request and not a replay of its own last jokes, so nothing is silently dropped and the meme stays on topic). Independently of `WEB_TOOLS`, the bot has `search_messages` (every word must match, accents and case ignored, never past a `/clear`), `remind` and `list_reminders` (reminders are stored in the database, checked every 15 s, at most 20 waiting per chat and a year ahead; one that came due while the bot was off is posted at the next start with an apology; a reminder that cannot be posted is retried with growing pauses for about an hour, then marked failed, dropped from the waiting list and reported to the owner; the posted reminder is stored as a bot message, so replying to it reaches the bot). With `KLIPY_API_KEY` it also gets `send_gif`, one animated GIF per reply from [Klipy](https://klipy.com) (the Tenor API closed on 30 June 2026); the GIF is sent as is, so it stays animated, and it does not use the daily image allowance. Models are set in `.env` only. It can call tools up to five times before answering. `generate_image` is only offered when an image model is configured, so a bot without one says so instead of promising a picture.
+- When the bot is addressed, the model receives: the last `CONTEXT_MESSAGES` messages with times and names, the reply chain with the bot as user/assistant turns, the message replied to as `[TARGET]`, the attached images, and its tools: `get_history` (more or older messages), `generate_image` (prompt, format, `img1`, `img2`… identifiers of images seen in the conversation as references, `people` whose saved photo is the reference for their face, and `top_text`/`bottom_text` captions drawn in code with the bundled Anton font, since an image model misspells the text it draws), `get_spend`, and, unless `WEB_TOOLS=false`, six free ones that need no account: `web_search` (DuckDuckGo through the `ddgs` package, unofficial so it can be rate limited), `read_page` (public http(s) pages only: localhost, private and link-local addresses are refused, redirects are re-checked), `get_weather` ([Open-Meteo](https://open-meteo.com), free for non-commercial use), `get_time`, `calculate` (arithmetic only, no code is evaluated, results are size-bounded) and `pick_random`, plus `make_meme` (a captioned classic template from [memegen.link](https://memegen.link), no key, one per reply, off with `WEB_TOOLS=false`; the captions are checked before generating: as many lines as the template takes, 60 characters each, about the subject of the request and not a replay of its own last jokes, so nothing is silently dropped and the meme stays on topic). Independently of `WEB_TOOLS`, the bot has `search_messages` (every word must match, accents and case ignored, never past a `/clear`), `remind` and `list_reminders` (reminders are stored in the database, checked every 15 s, at most 20 waiting per chat and a year ahead; one that came due while the bot was off is posted at the next start with an apology; a reminder that cannot be posted is retried with growing pauses for about an hour, then marked failed, dropped from the waiting list and reported to the owner; the posted reminder is stored as a bot message, so replying to it reaches the bot). With `KLIPY_API_KEY` it also gets `send_gif`, one animated GIF per reply from [Klipy](https://klipy.com) (the Tenor API closed on 30 June 2026); the GIF is sent as is, so it stays animated, and it does not use the daily image allowance. Models are set in `.env` or on the admin page. It can call tools up to five times before answering. `generate_image` is only offered when an image model is configured, so a bot without one says so instead of promising a picture.
 - Photos of people (owner only): `remember_face` copies the photo to `data/people/` (outside `data/attachments/`, so the retention and a deleted message leave it alone) and keys it to the person's Signal id when the name designates one person the bot saw write, in any chat, else to the name. In the owner's private chat the model is told the people of every group, and gets `send_to_group`: the reply's image goes to the named group, or the only group, or the only group where the people in the image write; the owner gets a few words in private. Both are on the admin page's tool switches. The admin page's People section lists everyone the bot saw write in a group, with their nicknames and groups, and adds, replaces or removes their photo (resized to 1024 px in the browser). "Add a character" adds someone who is not a member (a celebrity, a pet, a running joke) with a name, other names and a photo: the bot finds them by any of those names in a request. Photos go to the image model (OpenRouter) like any photo the bot edits.
 - Replies cut by the token limit are retried once with a bigger budget. Model errors are reported in the chat. Rate limits are per person: a request is counted before the model is called (so failed requests count), one request per person runs at a time, and of the requests a person sends in a chat while one of theirs is being answered only the last waits (the ones it replaced go to the model with it, so a burst costs one answer and nothing asked is lost), and "Slow down" is said once per window. The fixed messages the bot posts itself (loading notice, waiting in line, rate limit, /clear, errors, restart, late reminder) can be reworded on the admin page, Behavior tab. The image limit is also given to the model so it refuses politely. A message its author deletes for everyone is removed from the history and its files are deleted. A local model serves one request at a time: calls take turns by priority (the call of the earliest request first, image descriptions last), a 503 while it starts is retried once, a request with 3 or more requests before it is told how many at once, and otherwise the group is told once if nothing has come after 20 s.
 - Messages typed from the bot's own phone are recognised and never answered, except when they call the bot by name in a group.
@@ -183,6 +195,13 @@ llmbot/
   runtime_config.py     which settings the page can change, validation, how they are saved
   static/admin.html     the admin page itself (one file, no build step)
   handler.py            the Signal handler: record, addressing, reply
+  deploys.py            deploy and app release notes from GitHub workflows
+  changelog.py          a patch note for each closed ticket of a repository
+  whatsapp.py           posts a deploy note through WhatsApp Web (DevTools protocol)
+  checks.py             checks on a reply in code (addressee, language, length), one retry
+  stats.py              per member counts, computed in code
+  meaning.py            ranks members against a trait with embeddings
+  gpu_pause.py          pauses while the GPU is busy with something else
   context.py            how messages are shown to the model
   prompts.py            shared prompt pieces
   personas.py           custom personas from prompts_custom.py
@@ -191,7 +210,28 @@ llmbot/
 tests/                  pytest, with signal-cli-rest-api and OpenRouter stubbed
 ```
 
-Tests: `uv run pytest`.
+## Tests
+
+```bash
+uv run pytest
+```
+
+signal-cli-rest-api, OpenRouter and the GitHub API are stubbed, so no account, key or network is needed. The deploy script has its own tests against throwaway git repositories and fake `podman` and `systemctl`. GitHub Actions runs the suite on every push.
+
+## Design choices
+
+- **SQLite holds the whole history.** The model receives a short window and asks for more through tools, which keeps a request small on any chat length.
+- **Code does what models get wrong.** Arithmetic, random draws, counting words per member, reply length and meme captions are computed or drawn in Python.
+- **The admin page is stdlib `http.server` and one HTML file.** No web framework and no build step, at the price of a single password and plain HTTP.
+- **One bot process, one machine.** A local model serves one request at a time, so calls are queued by priority.
+
+## Known limits
+
+- Needs a phone number of its own and a running signal-cli-rest-api.
+- Some built-in texts are French: the GPU pause messages and the deploy notes. The reply checks and length requests cover French and English only.
+- Web search goes through the unofficial `ddgs` package and can be rate limited.
+- API keys saved from the admin page are stored unencrypted in the SQLite database. The page speaks plain HTTP.
+- With signal-cli-rest-api in its default receive mode, messages sent while the bot is offline are lost.
 
 ## License
 

@@ -1,36 +1,38 @@
-# Faire tourner le bot sur un PC avec Podman (Quadlet)
+# Run the bot on a PC with Podman (Quadlet)
 
-Même méthode que Kuma : `systemd --user` pilote les conteneurs, ils redémarrent seuls au boot (`loginctl enable-linger`).
+`systemd --user` runs the containers, and they come back after a reboot (`loginctl enable-linger`).
 
     mkdir -p ~/.config/containers/systemd ~/.local/share/signal-bot ~/.config/signal-bot
     chmod 700 ~/.config/signal-bot
-    git clone git@github.com:emoubarak/signal-bot.git ~/.local/share/signal-bot/src   # la copie qui tourne
+    git clone https://github.com/emoubarak/signal-bot.git ~/.local/share/signal-bot/src   # the running copy
+    cd ~/.local/share/signal-bot/src
     cp deploy/local/*.container ~/.config/containers/systemd/
     cp deploy/local/signal-bot-update.* ~/.config/systemd/user/
-    # les réglages : un fichier .env classique (voir .env.example), jamais dans le dépôt
-    install -D -m 600 /chemin/vers/bot.env ~/.config/signal-bot/bot.env
+    # settings: a plain .env file (see .env.example), never in the repository
+    install -D -m 600 /path/to/bot.env ~/.config/signal-bot/bot.env
     systemctl --user daemon-reload
-    ~/.local/share/signal-bot/src/deploy/local/update.sh      # construit l'image
+    deploy/local/update.sh      # builds the image
     systemctl --user enable --now signal-rest.service signal-bot.service signal-bot-update.timer
-    tailscale serve --bg --https=8450 http://127.0.0.1:8450    # la page d'administration en HTTPS sur le tailnet
+    tailscale serve --bg --https=8450 http://127.0.0.1:8450    # optional: the admin page over HTTPS on your tailnet
 
-## Migration de l'emplacement du fichier de réglages
+## Moving the settings file
 
-L'unité lit désormais `~/.config/signal-bot/bot.env` (emplacement générique, indépendant du dossier de travail).
-Sur un déploiement déjà en place, à faire une fois, après la mise à jour du dépôt :
+The unit reads `~/.config/signal-bot/bot.env`. On an older install that kept it elsewhere, run once after updating:
 
     mkdir -p ~/.config/signal-bot && chmod 700 ~/.config/signal-bot
-    mv <ancien emplacement>/bot.env ~/.config/signal-bot/bot.env
-    ln -s ~/.config/signal-bot/bot.env <ancien emplacement>/bot.env   # un retour à l'ancienne version le retrouve
-    cp deploy/local/*.container ~/.config/containers/systemd/   # la copie installée de l'unité
+    mv <old location>/bot.env ~/.config/signal-bot/bot.env
+    ln -s ~/.config/signal-bot/bot.env <old location>/bot.env   # a rollback to the old version still finds it
+    cp deploy/local/*.container ~/.config/containers/systemd/   # the installed copy of the unit
     systemctl --user daemon-reload
-    # au prochain passage du minuteur : journalctl --user -u signal-bot-update -n 20 puis systemctl --user status signal-bot
+    # at the next timer run: journalctl --user -u signal-bot-update -n 20, then systemctl --user status signal-bot
 
-- Journaux : `podman logs -f signal-bot` ; état : `systemctl --user status signal-bot signal-rest`.
-- Page d'administration : `https://<machine>.<tailnet>.ts.net:8450` (mot de passe : `ADMIN_TOKEN` de `bot.env`).
-- Sauvegarde : `podman volume export signal-data > signal-data.tar` (le compte Signal lié) et `signal-bot-data`
-  (la base du bot). Sans `signal-data`, il faut relier l'appareil.
-- Le minuteur applique chaque push sur `main` (voir `update.sh` : retour arrière automatique). Si la nouvelle unité demande un
-  fichier de réglages absent, il ne touche pas au bot, écrit les commandes à lancer dans
-  `journalctl --user -u signal-bot-update` et réessaie toutes les 5 minutes.
-  `signal-rest` n'est redémarré que si son unité a changé ; s'il ne répond plus, le retour arrière le remet aussi.
+## Day to day
+
+- Logs: `podman logs -f signal-bot`. State: `systemctl --user status signal-bot signal-rest`.
+- Admin page: `https://<host>.<tailnet>.ts.net:8450` (password: `ADMIN_TOKEN` in `bot.env`).
+- Backup: `podman volume export signal-data > signal-data.tar` (the linked Signal account) and `signal-bot-data`
+  (the bot's database). Without `signal-data`, the device has to be linked again.
+- The timer applies every push to `main`, with an automatic rollback (see `update.sh`). If the new unit asks for a
+  settings file that is missing, the bot is left as it is, the commands to run are written to
+  `journalctl --user -u signal-bot-update`, and it retries every 5 minutes.
+  `signal-rest` is restarted only when its unit changed; if it stops answering, the rollback restores it too.

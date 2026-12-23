@@ -8,7 +8,7 @@ from llmbot.config import Settings
 from llmbot.personas import Registry
 from llmbot.store import Store, StoredMessage
 
-OWNER = "+33639980030"
+OWNER = "+33700000001"
 OTHER = "+33611111111"
 
 
