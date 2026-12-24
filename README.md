@@ -46,30 +46,6 @@ Voice notes are transcribed when they arrive, so "summarize" covers them like an
 
 Personas: copy `prompts_custom.example.py` to `prompts_custom.py`. Every uppercase string is a style the bot can be asked to adopt by name.
 
-## Scope
-
-- Owns: the bot in your Signal groups and private chats, its message history, reminders, spend report and admin page.
-- Does not: register the Signal number (you link it in signal-cli-rest-api), run a language model itself, or read WhatsApp. On WhatsApp it only posts deploy notes.
-- Works with a local OpenAI-compatible server if `LOCAL_BASE_URL` is set. Without it, chat needs an OpenRouter key.
-- Works with a local speech server if `TRANSCRIBE_BASE_URL` is set. Without it, voice notes go to `TRANSCRIBE_MODEL` on OpenRouter, or are not transcribed if that is empty.
-- Works with a GPU status URL (`GPU_BUSY_URL`) and an Uptime Kuma push URL. Without them, the bot never pauses and pushes no status.
-- Works with ZapZap (WhatsApp Web) for `(whatsapp)` deploy feeds. Closed or logged out, the note waits and is tried again a limited number of times.
-
-## Data sources
-
-External pages checked 2026-12-24.
-
-- Signal messages and attachments: [signal-cli](https://github.com/AsamK/signal-cli) through signal-cli-rest-api. signal-cli describes itself as unofficial, and no official Signal bot API was found. [Signal's terms](https://signal.org/legal/) forbid auto-messaging and bulk messaging and allow Signal to suspend an account: use a number you can afford to lose.
-- History, photos, reminders, settings: local SQLite database and files.
-- Models: [OpenRouter API](https://openrouter.ai/docs/quickstart) or your local server.
-- Deploys, app releases and closed tickets: [GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). App releases are read from workflow runs, not from the stores.
-- Web search: the [`ddgs`](https://pypi.org/project/ddgs/) package, unofficial. No official DuckDuckGo API for full web results was found.
-- Web pages: fetched over HTTP when someone sends a link.
-- Weather: [Open-Meteo API](https://open-meteo.com/en/terms), free for non-commercial use only.
-- GIFs: [Klipy API](https://docs.klipy.com/) with your key (100 requests per hour while the key is in testing).
-- Meme templates and images: [memegen.link API](https://api.memegen.link/docs/), called without a key.
-- WhatsApp posting (optional, off by default): WhatsApp Web driven inside ZapZap. The official [Groups API](https://developers.facebook.com/docs/whatsapp/cloud-api/groups) requires an Official Business Account and caps a group at 8 participants. The [WhatsApp terms](https://www.whatsapp.com/legal/terms-of-service) forbid auto-messaging, and the account can be suspended or banned.
-
 ## Setup
 
 You need Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg (voice notes and image conversion), Docker, a phone number for the bot and an OpenRouter key.
@@ -189,6 +165,30 @@ To deploy every push to `main`, add `deploy/autodeploy.sh` to the server's cront
 ```
 
 It fast-forwards to `origin/main` and rebuilds the bot; if the new version does not stay up for 30 seconds it goes back to the previous commit and skips the broken one until `main` moves again.
+
+## Scope
+
+- Owns: the bot in your Signal groups and private chats, its message history, reminders, spend report and admin page.
+- Does not: register the Signal number (you link it in signal-cli-rest-api), run a language model itself, or read WhatsApp. On WhatsApp it only posts deploy notes.
+- Works with a local OpenAI-compatible server if `LOCAL_BASE_URL` is set. Without it, chat needs an OpenRouter key.
+- Works with a local speech server if `TRANSCRIBE_BASE_URL` is set. Without it, voice notes go to `TRANSCRIBE_MODEL` on OpenRouter, or are not transcribed if that is empty.
+- Works with a GPU status URL (`GPU_BUSY_URL`) and an Uptime Kuma push URL. Without them, the bot never pauses and pushes no status.
+- Works with ZapZap (WhatsApp Web) for `(whatsapp)` deploy feeds. Closed or logged out, the note waits and is tried again a limited number of times.
+
+## Data sources
+
+External pages checked 2026-12-24.
+
+- Signal messages and attachments: [signal-cli](https://github.com/AsamK/signal-cli) through signal-cli-rest-api. signal-cli describes itself as unofficial, and no official Signal bot API was found. [Signal's terms](https://signal.org/legal/) forbid auto-messaging and bulk messaging and allow Signal to suspend an account: use a number you can afford to lose.
+- History, photos, reminders, settings: local SQLite database and files.
+- Models: [OpenRouter API](https://openrouter.ai/docs/quickstart) or your local server.
+- Deploys, app releases and closed tickets: [GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). App releases are read from workflow runs, not from the stores.
+- Web search: the [`ddgs`](https://pypi.org/project/ddgs/) package, unofficial. No official DuckDuckGo API for full web results was found.
+- Web pages: fetched over HTTP when someone sends a link.
+- Weather: [Open-Meteo API](https://open-meteo.com/en/terms), free for non-commercial use only.
+- GIFs: [Klipy API](https://docs.klipy.com/) with your key (100 requests per hour while the key is in testing).
+- Meme templates and images: [memegen.link API](https://api.memegen.link/docs/), called without a key.
+- WhatsApp posting (optional, off by default): WhatsApp Web driven inside ZapZap. The official [Groups API](https://developers.facebook.com/docs/whatsapp/cloud-api/groups) requires an Official Business Account and caps a group at 8 participants, and its docs do not say whether it can post to a group it did not create. The [WhatsApp terms](https://www.whatsapp.com/legal/terms-of-service) forbid auto-messaging, and the account can be suspended or banned.
 
 ## How it works
 
