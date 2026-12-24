@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""signal-bot: a language-model bot for Signal groups, with an admin page.
+
+Config: ~/.config/signal-bot/bot.env (KEY=VALUE, the file the containers read), plus secrets.env beside it for
+`serve`. SIGNAL_BOT_HOME moves the folder, SIGNAL_BOT_CONFIG names the file. The containers and the auto-update
+timer are set up from deploy/local (see its README): this command writes no systemd unit of its own.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+NAME = "signal-bot"
+ROOT = Path(__file__).resolve().parent
+UNITS = ("signal-bot.service", "signal-rest.service")
+SECRET_MARKS = ("KEY", "TOKEN", "PASSWORD", "SECRET", "_URL", "NUMBER", "NUMBERS", "GROUPS", "FEEDS", "ACCOUNT")
+
+
+def config_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    home = os.environ.get("SIGNAL_BOT_HOME") or os.path.join(base, NAME)
+    return Path(os.environ.get("SIGNAL_BOT_CONFIG") or os.path.join(os.path.expanduser(home), "bot.env"))
+
+
+def read_env(path: Path) -> dict:
+    out = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, equals, value = line.strip().removeprefix("export ").partition("=")
+            if equals and not key.startswith("#"):
+                value = value.strip()
+                if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                out[key.strip()] = value
+    return out
+
+
+def settings() -> dict:
+    """The config file, then secrets.env, then the environment (which wins)."""
+    path = config_path()
+    try:
+        values = {**read_env(path), **read_env(path.with_name("secrets.env"))}
+    except (OSError, UnicodeDecodeError) as error:
+        raise SystemExit(f"{NAME}: cannot read {path}: {type(error).__name__}") from error
+    return {**values, **{k: os.environ[k] for k in values if k in os.environ}}
+
+
+def systemctl(*arguments):
+    if not shutil.which("systemctl"):
+        return None
+    done = subprocess.run(["systemctl", "--user", *arguments], capture_output=True, text=True)
+    return None if "Failed to connect to" in done.stderr else done
+
+
+def install(enable: bool) -> int:
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        with open(path, "x", encoding="utf-8") as f:
+            f.write((ROOT / ".env.example").read_text(encoding="utf-8"))
+        path.chmod(0o600)
+        print(f"config written: {path}")
+    except FileExistsError:
+        print(f"config kept: {path}")
+    print(f"No unit written. Containers and auto-update: {ROOT}/deploy/local/README.md\nWithout containers: {NAME} serve")
+    if enable:
+        print("--enable does nothing here: there is no unit of this command to enable.", file=sys.stderr)
+        return 1
+    return 0
+
+
+def uninstall(purge: bool) -> int:
+    print("This command wrote no unit; containers are removed as they were added (deploy/local/README.md).")
+    for path in (config_path(), config_path().with_name("secrets.env")):
+        if not path.exists():
+            continue
+        if purge:
+            path.unlink()
+            print(f"removed: {path}")
+        else:
+            print(f"kept: {path} (--purge removes it)")
+    return 0
+
+
+def checks() -> list[tuple[str, str, str]]:
+    version = sys.version_info
+    out = [("ok" if version >= (3, 11) else "failure", "python", f"{version.major}.{version.minor}")]
+    path = config_path()
+    if not path.exists():
+        return out + [("warning", "config", f"no file at {path}: run `{NAME} install`")]
+    try:
+        values = settings()
+    except SystemExit as error:
+        return out + [("failure", "config", str(error))]
+    out.append(("ok", "config", str(path)))
+
+    def need(name, present, detail):
+        out.append(("ok" if present else "failure", name, "set" if present else detail))
+
+    need("signal", values.get("PHONE_NUMBER"), "PHONE_NUMBER is missing")
+    need("chat engine", values.get("LOCAL_BASE_URL") or values.get("CHAT_BASE_URL") or values.get("OPENROUTER_API_KEY"),
+         "set LOCAL_BASE_URL or CHAT_BASE_URL (or OPENROUTER_API_KEY)")
+    need("chat model", values.get("CHAT_MODEL") or values.get("OPENROUTER_MODEL"),
+         "CHAT_MODEL is missing (there is no default; the admin page may also have saved one)")
+    for job, model, address in (("images", "IMAGE_MODEL", "IMAGE_BASE_URL"),
+                                ("audio", "TRANSCRIBE_MODEL", "AUDIO_BASE_URL")):
+        if values.get(model) and not (values.get(address) or values.get("OPENROUTER_API_KEY")):
+            out.append(("warning", job, f"{model} is set but neither {address} nor OPENROUTER_API_KEY"))
+    out.append(("ok" if shutil.which("uv") else "warning", "uv", "found" if shutil.which("uv") else "needed by serve"))
+    return out
+
+
+def doctor(as_json: bool) -> int:
+    try:
+        results = checks()
+    except Exception as error:
+        results = [("failure", "checks", type(error).__name__)]
+    if as_json:
+        print(json.dumps([{"status": s, "name": n, "detail": d} for s, n, d in results]))
+    else:
+        for status, name, detail in results:
+            print(f"[{status}] {name}: {detail}")
+    return 1 if any(s == "failure" for s, _, _ in results) else 0
+
+
+def status(as_json: bool) -> int:
+    rows = []
+    for unit in UNITS:
+        active, enabled = systemctl("is-active", unit), systemctl("is-enabled", unit)
+        rows.append({"unit": unit, "enabled": enabled.stdout.strip() if enabled else "unknown",
+                     "active": active.stdout.strip() if active else "unknown"})
+    if as_json:
+        print(json.dumps({"tool": NAME, "config": str(config_path()), "units": rows}))
+    else:
+        print(f"config: {config_path()}")
+        for row in rows:
+            print(f"{row['unit']}: {row['enabled']}, {row['active']}")
+    return 0
+
+
+def show_config() -> int:
+    """Names and plain values; anything that can hold a secret or a person shows as set or empty."""
+    for key, value in settings().items():
+        hidden = any(mark in key for mark in SECRET_MARKS)
+        print(f"{key}={('(set)' if value else '') if hidden else value}")
+    return 0
+
+
+def serve() -> int:
+    env = {**os.environ, **settings()}
+    if not shutil.which("uv"):
+        print(f"{NAME}: uv is not installed", file=sys.stderr)
+        return 1
+    os.chdir(ROOT)
+    os.execvpe("uv", ["uv", "run", "--no-dev", "python", "bot.py"], env)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog=NAME, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("install", help="write bot.env from the example if absent (no systemd unit)")
+    p.add_argument("--enable", action="store_true")
+    p = sub.add_parser("uninstall", help="nothing to disable; --purge deletes the config and secrets")
+    p.add_argument("--purge", action="store_true")
+    sub.add_parser("doctor", help="check the configuration").add_argument("--json", action="store_true")
+    sub.add_parser("config", help="show the configuration, secrets hidden").add_argument("--path", action="store_true")
+    sub.add_parser("status", help="config file and the container units").add_argument("--json", action="store_true")
+    sub.add_parser("serve", help="run the bot here, without a container (needs uv and a signal-cli-rest-api)")
+    a = ap.parse_args(argv)
+    if a.command == "install":
+        return install(a.enable)
+    if a.command == "uninstall":
+        return uninstall(a.purge)
+    if a.command == "doctor":
+        return doctor(a.json)
+    if a.command == "status":
+        return status(a.json)
+    if a.command == "serve":
+        return serve()
+    if a.path:
+        print(config_path())
+        return 0
+    return show_config()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

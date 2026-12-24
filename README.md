@@ -6,9 +6,7 @@ An LLM bot for people who run their own Signal groups: call it by name and it su
 
 There are no commands to learn. The model reads the conversation, decides what to do and calls its tools.
 
-Runs on [OpenRouter](https://openrouter.ai) with `deepseek/deepseek-v4.1-flash` for chat and tool use, `meta/muse-image` for images, `google/gemini-3.1-flash-lite` for voice notes. All three can be changed.
-
-Chat can also run on a **local model** instead: set `LOCAL_BASE_URL` to any OpenAI-compatible server (llama-swap, llama-server, vLLM, Ollama) and chat and tool use go there, with no API key and nothing leaving the machine. Images the bot is shown are read by the local model when it reads images (Qwen3.8 on Strata does). Image generation and voice notes have no local equivalent in a text server and stay on OpenRouter, or are switched off by emptying `IMAGE_MODEL` and `TRANSCRIBE_MODEL`. Voice notes can also go to a local speech-to-text server with `TRANSCRIBE_BASE_URL` (NeMo Parakeet, for instance).
+It runs on any OpenAI-compatible endpoint: a model on your own machine (llama-swap, llama-server, vLLM, Ollama) or a hosted one. Chat, images and voice notes each have their own engine. No vendor and no model is chosen for you.
 
 ## What it does
 
@@ -46,9 +44,9 @@ Voice notes are transcribed when they arrive, so "summarize" covers them like an
 
 Personas: copy `prompts_custom.example.py` to `prompts_custom.py`. Every uppercase string is a style the bot can be asked to adopt by name.
 
-## Setup
+## Install
 
-You need Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg (voice notes and image conversion), Docker, a phone number for the bot and an OpenRouter key.
+You need [uv](https://docs.astral.sh/uv/), Python 3.11+, ffmpeg (voice notes and image conversion), Docker or Podman, a phone number for the bot and a model endpoint.
 
 1. Get the code:
 
@@ -60,22 +58,54 @@ You need Python 3.11+, [uv](https://docs.astral.sh/uv/), ffmpeg (voice notes and
 2. Run [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (0.101 or newer) in json-rpc mode and link the bot's number:
 
    ```bash
-   docker run -d --name signal-rest -p 8080:8080 \
+   docker run -d --name signal-rest -p 127.0.0.1:8080:8080 \
      -v signal-data:/home/.local/share/signal-cli \
      -e MODE=json-rpc bbernhard/signal-cli-rest-api:latest
    ```
 
    Open http://127.0.0.1:8080/v1/qrcodelink?device_name=bot and scan the QR code from the Signal app signed in with the bot's number.
 
-3. Configure and run:
+3. Configure, check and run:
 
    ```bash
-   cp .env.example .env   # SIGNAL_SERVICE, PHONE_NUMBER, BOT_NAME, OPENROUTER_API_KEY
-   uv sync
-   uv run python bot.py
+   ./signal-bot install   # writes ~/.config/signal-bot/bot.env if absent
+   $EDITOR ~/.config/signal-bot/bot.env
+   ./signal-bot doctor
+   ./signal-bot serve     # or the containers of deploy/local, or compose.yaml with a .env file
    ```
 
 4. Add the bot to a group and call it by name.
+
+## Use
+
+Call the bot by name in a chat (see above). On the machine:
+
+| Command | What it does |
+|---|---|
+| `signal-bot install` | writes `bot.env` from the example if absent; writes no systemd unit |
+| `signal-bot doctor` | checks the settings (`--json`) |
+| `signal-bot config` | the settings, secrets hidden (`--path` for the file) |
+| `signal-bot status` | the config file and the container units (`--json`) |
+| `signal-bot serve` | runs the bot here without a container |
+| `signal-bot uninstall` | nothing to disable; `--purge` deletes the config |
+
+## Configuration
+
+`serve` and the other commands read `~/.config/signal-bot/bot.env`, then `secrets.env` beside it, then the environment. `SIGNAL_BOT_HOME` moves the folder, `SIGNAL_BOT_CONFIG` names the file. The containers read the file their unit names (`bot.env`), and `compose.yaml` reads `.env`.
+
+### Engines
+
+| Job | Endpoint and key | Model |
+|---|---|---|
+| Chat and tools | `LOCAL_BASE_URL` (your server, no key) or `CHAT_BASE_URL` + `CHAT_API_KEY` | `CHAT_MODEL` (required) |
+| Images | `IMAGE_BASE_URL` + `IMAGE_API_KEY` (OpenAI `/images/generations` and `/images/edits`) | `IMAGE_MODEL` (empty = off) |
+| Voice notes | `TRANSCRIBE_BASE_URL` (`/audio/transcriptions`), and/or `AUDIO_BASE_URL` + `AUDIO_API_KEY` (chat with audio input) | `TRANSCRIBE_MODEL` |
+
+`OPENROUTER_API_KEY` is a shortcut: whatever has no address of its own goes to [OpenRouter](https://openrouter.ai), with its routing, cost report and Image API.
+
+A command line agent cannot be the chat engine: the bot needs OpenAI-style tool calls, and it reads messages from other people, which should never reach an agent that has tools on your machine.
+
+Upgrading from a version with built-in models: set `CHAT_MODEL`, and `IMAGE_MODEL` and `TRANSCRIBE_MODEL` if you use images and voice notes, before updating.
 
 ### Running on a local model
 
@@ -91,19 +121,22 @@ OPENROUTER_API_KEY=
 
 The model must support tool calls, which is what the bot drives its history, image and spend tools with. With `IMAGE_MODEL` or `TRANSCRIBE_MODEL` empty the bot stops offering that capability and says so when asked, rather than promising something it cannot do. Keep `OPENROUTER_API_KEY` and the two models set to keep images and voice notes while chat stays local. Reasoning is switched off for a local model (`enable_thinking: false`), which cuts an answer from 7-14 s to 2-4 s on Qwen3.8; a model whose template ignores that option is unaffected.
 
-### Configuration
+### All variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `SIGNAL_SERVICE` | required | signal-cli-rest-api address, e.g. `127.0.0.1:8080` |
 | `PHONE_NUMBER` | required | The bot's number |
-| `OPENROUTER_API_KEY` | required unless `LOCAL_BASE_URL` | OpenRouter key: chat without a local model, images, voice notes |
+| `OPENROUTER_API_KEY` | none | Serves whatever has no address of its own, on OpenRouter |
+| `CHAT_BASE_URL`, `CHAT_API_KEY` | none | A hosted OpenAI-compatible chat endpoint |
+| `IMAGE_BASE_URL`, `IMAGE_API_KEY`, `AUDIO_BASE_URL`, `AUDIO_API_KEY` | none | Endpoints for images and audio input |
+| `TRANSCRIBE_API_KEY`, `TRANSCRIBE_SERVER_MODEL` | none | Key and model name of a hosted `TRANSCRIBE_BASE_URL` server |
 | `LOCAL_BASE_URL` | none | OpenAI-compatible chat endpoint, e.g. `http://127.0.0.1:8089/v1`. Set = chat runs locally, no key needed |
 | `BOT_NAME` | `Bot` | The bot's name; saying it in a message addresses the bot |
 | `BOT_ALIASES` | none | Other names that address the bot, comma-separated |
-| `CHAT_MODEL` | `deepseek/deepseek-v4.1-flash` | Chat model: an OpenRouter slug, or a name the local server serves (a llama-swap selector works). `OPENROUTER_MODEL` is still read as the older name |
-| `IMAGE_MODEL` | `meta/muse-image` | Image model, from the OpenRouter Image API. Empty = image generation off |
-| `TRANSCRIBE_MODEL` | `google/gemini-3.1-flash-lite` | Audio-input model for voice notes. Empty = transcription off (unless `TRANSCRIBE_BASE_URL` is set) |
+| `CHAT_MODEL` | required | Chat model: a name your endpoint knows (a llama-swap selector works). `OPENROUTER_MODEL` is still read as the older name |
+| `IMAGE_MODEL` | empty | Image model. Empty = image generation off |
+| `TRANSCRIBE_MODEL` | empty | Audio-input model for voice notes. Empty = transcription off (unless `TRANSCRIBE_BASE_URL` is set) |
 | `TRANSCRIBE_BASE_URL` | empty | Local speech-to-text server (OpenAI `/audio/transcriptions`, e.g. NeMo Parakeet): voice notes go there first, free and on your machine; `TRANSCRIBE_MODEL` is then only the fallback. Notes over 90 s go in pieces cut on pauses |
 | `TRANSCRIBE_RETRY_URL`, `TRANSCRIBE_LANGUAGE` | empty | A second local speech server that takes a language (e.g. Nemotron with `fr`), asked again when the first text comes out in another alphabet |
 | `ALLOWED_GROUPS` | all | Group ids (or names) the bot listens to, comma-separated. Prefer the id (`group.…`, from `GET /v1/groups/<number>`): a name is resolved once at startup, so after a rename the bot would ignore the group from its next restart |
@@ -170,9 +203,12 @@ It fast-forwards to `origin/main` and rebuilds the bot; if the new version does 
 
 - Owns: the bot in your Signal groups and private chats, its message history, reminders, spend report and admin page.
 - Does not: register the Signal number (you link it in signal-cli-rest-api), run a language model itself, or read WhatsApp. On WhatsApp it only posts deploy notes.
-- Works with a local OpenAI-compatible server if `LOCAL_BASE_URL` is set. Without it, chat needs an OpenRouter key.
-- Works with a local speech server if `TRANSCRIBE_BASE_URL` is set. Without it, voice notes go to `TRANSCRIBE_MODEL` on OpenRouter, or are not transcribed if that is empty.
-- Works with a GPU status URL (`GPU_BUSY_URL`) and an Uptime Kuma push URL. Without them, the bot never pauses and pushes no status.
+
+## Works with
+
+- Works with a local OpenAI-compatible server if `LOCAL_BASE_URL` is set. Without it, chat needs `CHAT_BASE_URL` or an OpenRouter key.
+- Works with a local speech server if `TRANSCRIBE_BASE_URL` is set. Without it, voice notes go to `TRANSCRIBE_MODEL` on the audio engine, or are not transcribed if that is empty.
+- Works with a GPU status URL (`GPU_BUSY_URL`) and an Uptime Kuma push URL if set. Without them, the bot never pauses and pushes no status.
 - Works with ZapZap (WhatsApp Web) for `(whatsapp)` deploy feeds. Closed or logged out, the note waits and is tried again a limited number of times.
 
 ## Data sources
@@ -181,7 +217,7 @@ External pages checked 2026-12-24.
 
 - Signal messages and attachments: [signal-cli](https://github.com/AsamK/signal-cli) through signal-cli-rest-api. signal-cli describes itself as unofficial, and no official Signal bot API was found. [Signal's terms](https://signal.org/legal/) forbid auto-messaging and bulk messaging and allow Signal to suspend an account: use a number you can afford to lose.
 - History, photos, reminders, settings: local SQLite database and files.
-- Models: [OpenRouter API](https://openrouter.ai/docs/quickstart) or your local server.
+- Models: the endpoints you configure (for OpenRouter, its [API](https://openrouter.ai/docs/quickstart)).
 - Deploys, app releases and closed tickets: [GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). App releases are read from workflow runs, not from the stores.
 - Web search: the [`ddgs`](https://pypi.org/project/ddgs/) package, unofficial. No official DuckDuckGo API for full web results was found.
 - Web pages: fetched over HTTP when someone sends a link.
@@ -260,3 +296,13 @@ signal-cli-rest-api, OpenRouter and the GitHub API are stubbed, so no account, k
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## Tests
+
+```sh
+uv sync && uv run pytest -q
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled Anton font has its own license in `llmbot/fonts/OFL.txt`.

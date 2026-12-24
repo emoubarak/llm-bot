@@ -401,10 +401,10 @@ if (window.top !== window) {
 /* ---------- libellés des réglages ---------- */
 const DEF = {
   local_base_url: ["Local server address", "An OpenAI-compatible server: llama-swap, llama-server, Ollama or vLLM.", "http://127.0.0.1:8089/v1"],
-  chat_model: ["Chat model", "The model that writes the replies. With a local server, the name that server knows.", "deepseek/deepseek-v4.1-flash"],
-  image_model: ["Image model", "Leave empty to turn image creation off. Always done by OpenRouter, even with a local server.", "meta/muse-image"],
+  chat_model: ["Chat model", "The model that writes the replies. With a local server, the name that server knows.", "model name"],
+  image_model: ["Image model", "Leave empty to turn image creation off. Made by the image engine: IMAGE_BASE_URL, or OpenRouter with its key.", "model name"],
   transcribe_base_url: ["Local voice note transcription server", "An OpenAI-compatible speech server (/audio/transcriptions), for example Parakeet. Free, nothing leaves your machine. Empty = OpenRouter.", "http://127.0.0.1:8094/v1"],
-  transcribe_model: ["Voice note transcription model", "On OpenRouter. With a local transcription server it is only used if that server fails or hears nothing. Empty everywhere = voice notes are not transcribed.", "google/gemini-3.1-flash-lite"],
+  transcribe_model: ["Voice note transcription model", "A model that takes audio input, on the audio engine (AUDIO_BASE_URL, or OpenRouter). With a local transcription server it is only used if that server fails or hears nothing. Empty everywhere = voice notes are not transcribed.", "model name"],
   openrouter_api_key: ["OpenRouter key", "Used for replies (when OpenRouter is the provider), images and voice notes."],
   klipy_api_key: ["Klipy key", "Free: create an account at partner.klipy.com, then open \u201cAPI Keys\u201d."],
   web_tools: ["Free tools (web, weather, calculator)", "Master switch for web search, reading links, weather, time and the calculator."],
@@ -606,7 +606,7 @@ function pageOverview() {
   if (S.restart_pending.length) out.push(h("div", { class: "banner warn" }, h("span", null, h("b", null, "A restart is needed "), "to apply: " + S.restart_pending.map(k => (DEF[k] || [k])[0].toLowerCase()).join(", ") + "."),
     h("button", { class: "btn sm", onclick: restart }, "Restart now")));
   out.push(h("div", { class: "cards3" },
-    statCard("Provider", st.provider === "local" ? "Local server" : "OpenRouter", st.chat_model),
+    statCard("Provider", st.provider === "local" ? "Local server" : st.provider === "custom" ? "Custom endpoint" : "OpenRouter", st.chat_model),
     statCard("Signal", sigPill, sig ? (sig.phone_number || "No number") : "", null),
     statCard("In the database", plural(st.messages, "message", "messages"), plural(st.chats, "conversation", "conversations") + " · last: " + ago(st.last_message_ts)),
     statCard("Bot cost", money(st.cost_24h), "over 24 h · " + money(st.cost_30d) + " over 30 days"),

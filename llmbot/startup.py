@@ -48,7 +48,7 @@ class StartupAnnouncer(ReadyHandler):
 
     async def _announcement(self) -> str:
         model = await self._served_model()
-        where = "locally" if self.settings.local_chat else "on OpenRouter"
+        where = {"local": "locally", "openrouter": "on OpenRouter"}.get(self.settings.provider, "on a hosted model")
         return message(self.settings, "msg_restarted", model=model, where=where)
 
     async def handle_ready(self, context) -> None:

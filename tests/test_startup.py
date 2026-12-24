@@ -160,7 +160,7 @@ async def test_a_gguf_path_is_announced_by_its_model_name():
 
     class LLM:
         async def chat(self, **kw):
-            return SimpleNamespace(model="/home/x/local-inference/models/Qwen3.5-4B-Q4_K_M.gguf")
+            return SimpleNamespace(model="/home/user/local-inference/models/Qwen3.5-4B-Q4_K_M.gguf")
 
     announcer = StartupAnnouncer(SimpleNamespace(chat_model="qwen3.5-4b-llm", local_chat=False), LLM())
     assert await announcer._served_model() == "Qwen3.5-4B-Q4_K_M"

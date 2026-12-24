@@ -172,14 +172,13 @@ def check(effective: Settings) -> list[str]:
     """Errors that forbid saving (the bot would have nothing to talk with) and returns warnings.
 
     Raises ConfigError for the former."""
-    if not effective.local_base_url and not effective.openrouter_api_key:
-        raise ConfigError("At least one provider is needed: a local server address or an OpenRouter key.")
+    if not effective.chat_url:
+        raise ConfigError("At least one provider is needed: a local server address, CHAT_BASE_URL or an OpenRouter key.")
     warnings = []
-    if not effective.openrouter_api_key:
-        if effective.image_model:
-            warnings.append("Without an OpenRouter key, images cannot be created.")
-        if effective.transcribe_model and not effective.transcribe_base_url:
-            warnings.append("Without an OpenRouter key, voice messages will not be transcribed.")
+    if effective.image_model and not effective.image_endpoint:
+        warnings.append("Without an OpenRouter key or IMAGE_BASE_URL, images cannot be created.")
+    if effective.transcribe_model and not effective.transcribe_base_url and not effective.audio_endpoint:
+        warnings.append("Without an OpenRouter key or AUDIO_BASE_URL, voice messages will not be transcribed.")
     ZoneInfo(effective.timezone)
     return warnings
 

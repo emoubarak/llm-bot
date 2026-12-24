@@ -433,8 +433,10 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         server, told the language, when it came out in another alphabet."""
         s = self.settings
         texts = []
+        hosted = {k: v for k, v in (("api_key", s.transcribe_api_key), ("model", s.transcribe_server_model)) if v}
         for piece in await mp3_pieces(path.read_bytes()):
-            text = await self.llm.transcribe_local(base_url=s.transcribe_base_url, audio=piece, audio_format="mp3")
+            text = await self.llm.transcribe_local(base_url=s.transcribe_base_url, audio=piece, audio_format="mp3",
+                                                   **hosted)
             if text and foreign_script(text) and s.transcribe_retry_url:
                 try:
                     again = await self.llm.transcribe_local(base_url=s.transcribe_retry_url, audio=piece,
@@ -481,7 +483,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         already hold the model, so a photo nobody asked about never swaps another model out,
         and the model must accept image inputs."""
         if not self.settings.local_chat:
-            return bool(self.settings.openrouter_api_key)
+            return bool(self.settings.chat_url)
         if not await self.llm.model_loaded(self.chat_model):
             logger.info("image not described: %s is not loaded on the local server", self.chat_model)
             return False
