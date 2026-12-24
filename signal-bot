@@ -65,7 +65,8 @@ def install(enable: bool) -> int:
         print(f"config written: {path}")
     except FileExistsError:
         print(f"config kept: {path}")
-    print(f"No unit written. Containers and auto-update: {ROOT}/deploy/local/README.md\nWithout containers: {NAME} serve")
+    print(f"No unit written. Containers and auto-update: {ROOT}/deploy/local/README.md")
+    print(f"Without containers: {NAME} serve")
     if enable:
         print("--enable does nothing here: there is no unit of this command to enable.", file=sys.stderr)
         return 1
