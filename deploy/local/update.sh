@@ -1,10 +1,10 @@
 #!/bin/bash
-# Mise à jour de la copie qui tourne sur ce PC : quand origin/main a bougé, tire, reconstruit l'image et
-# redémarre le bot. Si la nouvelle version ne reste pas démarrée 30 s, revient à la précédente et ignore la
-# cassée jusqu'au prochain commit. Équivalent de deploy/autodeploy.sh (Docker, serveur) pour Podman + Quadlet.
-# Avant de toucher au bot, vérifie que le fichier de réglages demandé par la nouvelle unité existe (ticket #30).
-# Lancée par signal-bot-update.timer ; la copie est un clone à part (~/.local/share/signal-bot/src), pour ne pas
-# se battre avec le dossier de travail.
+# Updates the copy running on this machine: when origin/main has moved, pulls, rebuilds the image and restarts the
+# bot. If the new version does not stay up 30 s, goes back to the previous one and skips the broken one until the
+# next commit. Same as deploy/autodeploy.sh (Docker, server), for Podman + Quadlet.
+# Before touching the bot, checks that the settings file the new unit asks for exists (ticket #30).
+# Run by signal-bot-update.timer; the copy is a separate clone (~/.local/share/signal-bot/src), so as not to
+# fight with the working folder.
 set -u
 SRC="${SIGNAL_BOT_SRC:-$HOME/.local/share/signal-bot/src}"
 cd "$SRC" || exit 1
@@ -12,18 +12,18 @@ exec 9>"${SIGNAL_BOT_LOCK:-/tmp/signal-bot-update.lock}"
 flock -n 9 || exit 0
 log() { echo "$(date -Is) $*"; }
 
-# L'unité $2 que systemd lira une fois le dépôt sur le commit $1 : celle du commit, sauf si l'unité installée est une copie.
+# The unit $2 systemd will read once the repository is at commit $1: the commit's, unless the installed one is a copy.
 unit_at() {
   local unit="deploy/local/$2.container" installed="$HOME/.config/containers/systemd/$2.container"
   if [ -e "$installed" ] && ! [ "$installed" -ef "$unit" ]; then cat "$installed"; else git show "$1:$unit"; fi
 }
-# Ses fichiers de réglages obligatoires (« EnvironmentFile=-… » est facultatif).
+# Its required settings files ("EnvironmentFile=-…" is optional).
 env_files() { unit_at "$1" signal-bot | sed -n 's/^EnvironmentFile=\([^-].*\)$/\1/p' | sed "s|%h|$HOME|g"; }
 
-# L'unité de signal-rest (le compte Signal) sans ses commentaires : seul un vrai changement le redémarre (ticket #31).
+# The signal-rest unit (the Signal account) without its comments: only a real change restarts it (ticket #31).
 rest_at() { unit_at "$1" signal-rest 2>/dev/null | grep -vE '^[[:space:]]*(#|$)'; }
-# Redémarre signal-rest et attend que signal-cli réponde (120 s au plus), avant de relancer le bot qui en dépend.
-# Pas « podman healthcheck run » : un échec pendant le démarrage compterait dans les trois qui tuent le conteneur.
+# Restarts signal-rest and waits for signal-cli to answer (120 s at most), before restarting the bot that needs it.
+# Not "podman healthcheck run": a failure during startup would count among the three that kill the container.
 restart_rest() {
   systemctl --user reset-failed signal-rest.service 2>/dev/null
   systemctl --user restart signal-rest.service
@@ -35,15 +35,15 @@ restart_rest() {
   return 1
 }
 
-# Redémarre le bot (et signal-rest si son unité a changé) sur les unités du dépôt et dit s'il tient 30 s. Sans
-# daemon-reload, systemd garde l'ancienne unité jusqu'à un rechargement sans rapport, et la panne tombe sur un
-# déploiement suivant (11/12/2026). Le bot est relancé même si signal-rest ne répond pas : au retour arrière, il doit
-# quitter la version cassée dans tous les cas.
+# Restarts the bot (and signal-rest if its unit changed) on the repository's units and says whether it holds 30 s.
+# Without daemon-reload, systemd keeps the old unit until an unrelated reload, and the breakage falls on a later
+# deployment (2026-12-11). The bot is restarted even if signal-rest does not answer: on rollback it has to leave
+# the broken version in any case.
 restart_and_check() {
   local rest_ok=1
   systemctl --user daemon-reload
   if [ "$rest_changed" = 1 ]; then restart_rest || rest_ok=0; fi
-  systemctl --user reset-failed signal-bot.service 2>/dev/null   # remet aussi NRestarts à zéro
+  systemctl --user reset-failed signal-bot.service 2>/dev/null   # also resets NRestarts
   systemctl --user restart signal-bot.service
   sleep "${SIGNAL_BOT_WAIT:-30}"
   [ "$rest_ok" = 1 ] && [ "$(systemctl --user is-active signal-bot.service)" = "active" ] &&
@@ -60,8 +60,8 @@ podman image exists localhost/signal-bot:latest || first=1
 [ "$old" = "$new" ] && [ "$first" = 0 ] && exit 0
 [ "$new" = "$(cat .failed 2>/dev/null)" ] && exit 0
 
-# Avant le merge, et sans .failed : le passage suivant réessaie, et déploie dès que le fichier est en place.
-# « settings file missing » est lu par l'alerte téléphone (notify-failure) : ne pas changer ces mots.
+# Before the merge, and without .failed: the next pass tries again, and deploys as soon as the file is there.
+# « settings file missing » is read by the phone alert (notify-failure): do not change these words.
 missing=0
 while IFS= read -r file; do
   [ -r "$file" ] && continue
@@ -69,7 +69,7 @@ while IFS= read -r file; do
   log "settings file missing, ${new:0:7} not deployed, the bot keeps running on ${old:0:7}. Needed: $file"
   from=$(env_files "$old" | head -1)
   [ -r "$from" ] || from="<current bot.env>"
-  # Déplacer et laisser un lien : un retour à l'ancienne version retrouve son fichier.
+  # Move and leave a link: a return to the old version finds its file.
   echo "Run: mkdir -p -m 700 '$(dirname "$file")'"
   echo "Run: mv '$from' '$file' && ln -s '$file' '$from'"
 done < <(env_files "$new")
@@ -78,7 +78,7 @@ done < <(env_files "$new")
 rest_changed=0
 if [ -e "$HOME/.config/containers/systemd/signal-rest.container" ] && [ "$(rest_at "$old")" != "$(rest_at "$new")" ]; then
   rest_changed=1
-  # Téléchargée avant d'arrêter quoi que ce soit : systemd ne laisse que 45 s au démarrage, téléchargement compris.
+  # Downloaded before anything is stopped: systemd only allows 45 s to start, download included.
   image=$(rest_at "$new" | sed -n 's/^Image=//p')
   podman image exists "$image" || podman pull -q "$image" >/dev/null || {
     log "cannot download $image, ${new:0:7} not deployed, the bot keeps running on ${old:0:7}"; exit 1; }
@@ -96,14 +96,14 @@ if restart_and_check; then
   exit 0
 fi
 log "${new:0:7} does not stay up, back to ${old:0:7}"
-# Le journal de l'unité, pas « podman logs » : un conteneur qui n'a jamais démarré n'a pas de logs.
+# The unit's journal, not "podman logs": a container that never started has no logs.
 units=(-u signal-bot.service)
 [ "$rest_changed" = 1 ] && units+=(-u signal-rest.service)
 journalctl --user "${units[@]}" -n 20 -o cat --no-pager 2>&1 | sed 's/^/  | /'
 echo "$new" > .failed
 git reset -q --hard "$old"
 if podman image exists localhost/signal-bot:previous; then podman tag localhost/signal-bot:previous localhost/signal-bot:latest; fi
-# Dernière ligne du journal : c'est elle que l'alerte téléphone montre.
+# Last line of the log: it is the one the phone alert shows.
 if restart_and_check; then
   log "rollback ok, the bot runs on ${old:0:7}"
 else

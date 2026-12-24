@@ -1,5 +1,5 @@
-# Le bot Signal. Quadlet : systemd --user génère signal-bot.service.
-# L'image `localhost/signal-bot:latest` est construite par deploy/local/update.sh (premier lancement compris).
+# The Signal bot. Quadlet: systemd --user generates signal-bot.service.
+# The image `localhost/signal-bot:latest` is built by deploy/local/update.sh (first launch included).
 [Unit]
 Description=Signal bot (LLM)
 After=signal-rest.service network-online.target
@@ -8,21 +8,21 @@ Wants=signal-rest.service network-online.target
 [Container]
 ContainerName=signal-bot
 Image=localhost/signal-bot:latest
-# Réseau hôte, comme Kuma : le bot parle à llama-swap (127.0.0.1:8089) et à Kuma (127.0.0.1:3001), qui
-# n'écoutent que sur la boucle locale de la machine.
+# Host network, like Kuma: the bot talks to llama-swap (127.0.0.1:8089) and Kuma (127.0.0.1:3001), which
+# only listen on the machine's loopback.
 Network=host
-# Clés et mots de passe : hors du dépôt (~/.config/signal-bot, dossier en 700, fichier en 600).
+# Keys and passwords: outside the repository (~/.config/signal-bot, folder 700, file 600).
 EnvironmentFile=%h/.config/signal-bot/bot.env
 Environment=SIGNAL_SERVICE=127.0.0.1:8086
 Environment=DATA_DIR=/app/data
 Environment=TZ=Europe/Paris
-# La page d'administration n'écoute que sur la boucle locale ; `tailscale serve` la publie en HTTPS sur le
-# tailnet : tailscale serve --bg --https=8450 http://127.0.0.1:8450
+# The admin page listens on loopback only; `tailscale serve` publishes it over HTTPS on the
+# tailnet: tailscale serve --bg --https=8450 http://127.0.0.1:8450
 Environment=ADMIN_HOST=127.0.0.1
 Environment=ADMIN_PORT=8450
 # The SQLite database and the attachments. Named volume: SELinux does not label a folder inside a source checkout.
 Volume=signal-bot-data:/app/data
-# Le bot finit ses réponses en cours à l'arrêt (60 s au plus).
+# The bot finishes its answers in progress when it stops (60 s at most).
 StopTimeout=75
 
 [Service]

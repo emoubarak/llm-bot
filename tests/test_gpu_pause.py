@@ -35,7 +35,7 @@ async def test_paused_bot_says_the_pause_message_and_does_not_call_the_model(moc
     h = Harness(mocker, tmp_path, gpu_busy_url=URL)
     h.handler.pause.paused = True
     await h.run(group_message(PAUL, "Jarvis t'es la ?"), group_message(LEA, "salut tout le monde"))
-    assert h.sent_texts() == ["Je suis en pause clope, j'arrive"]  # only the one addressed to it
+    assert h.sent_texts() == ["On a smoke break, back in a bit"]  # only the one addressed to it
     assert h.llm.chat_calls == []
 
 
@@ -65,7 +65,7 @@ async def test_pause_then_back_message_only_where_it_paused(mocker, tmp_path):
     state["busy"] = False
     await ticks(p, bot, c, CONFIRM_READS)
     assert not p.paused
-    assert [t for t, _ in bot.sent] == ["Ah ça fait du bien par ou ça passe"] and len(bot.sent) == 1
+    assert [t for t, _ in bot.sent] == ["Ah, that felt good. I am back"] and len(bot.sent) == 1
     await ticks(p, bot, c, 3)
     assert len(bot.sent) == 1  # said once
 

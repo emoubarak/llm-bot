@@ -32,8 +32,8 @@ MESSAGE_DEFAULTS = {
     "msg_which_group": "Which group should I post it in? {groups}",
     "msg_group_post_failed": "(could not post it in {group})",
     "msg_who_is": "Who is {name}? Tell me (a nickname of someone), or add their photo on the People page.",
-    "msg_gpu_pause": "Je suis en pause clope, j'arrive",
-    "msg_gpu_back": "Ah ça fait du bien par ou ça passe",
+    "msg_gpu_pause": "On a smoke break, back in a bit",
+    "msg_gpu_back": "Ah, that felt good. I am back",
 }
 MESSAGE_PLACEHOLDERS = {
     "msg_which_group": ("groups",), "msg_who_is": ("name",), "msg_group_post_failed": ("group",),
