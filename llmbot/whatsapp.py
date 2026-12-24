@@ -1,13 +1,10 @@
-"""Post a text in a WhatsApp chat, for the deploy changelog of a project whose team talks on WhatsApp (owner,
-2026-12-09: "à l'instar du bot [...] signal, à chaque fois qu'on update qqchose sur [le projet] ça envoie les
-changelogs sur le groupe [du projet] WhatsApp").
+"""Post a text in a WhatsApp chat, for the deploy changelog of a project whose team talks on WhatsApp.
 
-The message goes out from a WhatsApp account open in ZapZap (`WHATSAPP_ACCOUNT`, the owner's second number, so the
-notes do not come from his own; ZapZap opens one page per account) (WhatsApp
-Web in a window) on the same PC, driven through its DevTools port (`WHATSAPP_CDP`, default http://127.0.0.1:9222,
-reachable because the bot runs with Network=host). The bot never starts ZapZap: when it is closed or logged out, the
-note waits and is sent at a later look. Same steps as the owner's `wa envoyer` command: search the chat by name, open
-it, type, Enter, then check the outgoing message is in the chat."""
+The message goes out from the WhatsApp account named by `WHATSAPP_ACCOUNT`, open in ZapZap (WhatsApp Web in a window,
+one page per account) on the same PC, driven through its DevTools port (`WHATSAPP_CDP`, default
+http://127.0.0.1:9222, reachable because the bot runs with Network=host). The bot never starts ZapZap: when it is closed
+or logged out, the note waits and is sent at a later look. It searches the chat by name, opens it, types, presses Enter,
+then checks that the outgoing message is in the chat."""
 from __future__ import annotations
 
 import asyncio
