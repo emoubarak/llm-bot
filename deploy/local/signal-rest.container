@@ -1,5 +1,5 @@
-# signal-cli-rest-api : le compte Signal du bot. Quadlet : systemd --user génère signal-rest.service.
-# Installé dans ~/.config/containers/systemd/ (voir deploy/local/README.md).
+# signal-cli-rest-api: the bot's Signal account. Quadlet: systemd --user generates signal-rest.service.
+# Installed in ~/.config/containers/systemd/ (see deploy/local/README.md).
 [Unit]
 Description=signal-cli-rest-api (the bot's Signal account)
 After=network-online.target
@@ -7,23 +7,23 @@ Wants=network-online.target
 
 [Container]
 ContainerName=signal-rest
-# Build CI officielle du 2026-10-22 (signal-cli 0.14.9) : la 0.101 n'a pas encore le mode `manual` ci-dessous.
-# Revenir à une version publiée (0.102 ou plus) dès qu'elle sort.
+# Official CI build of 2026-10-22 (signal-cli 0.14.9): 0.101 does not have the `manual` mode below yet.
+# Go back to a released version (0.102 or later) as soon as there is one.
 Image=docker.io/bbernhard/signal-cli-rest-api:1792710189-ci
 Environment=MODE=json-rpc
-# `manual` : signal-cli ne va chercher les messages chez Signal que pendant que le bot écoute. Bot arrêté
-# (déploiement, redémarrage), ils attendent sur les serveurs de Signal et arrivent quand il revient. En mode par
-# défaut (`on-start`), un message reçu sans le bot connecté est acquitté puis jeté.
+# `manual`: signal-cli only fetches messages from Signal while the bot listens. Bot stopped (deploy, restart),
+# they wait on Signal's servers and arrive when it is back. In the default mode (`on-start`), a message
+# received without the bot connected is acknowledged, then dropped.
 Environment=JSON_RPC_RECEIVE_MODE=manual
-# Le port n'est publié que sur la boucle locale : lier un appareil se fait depuis la page d'administration du bot.
+# The port is published on loopback only: a device is linked from the bot's admin page.
 PublishPort=127.0.0.1:8086:8080
-# Les données du compte lié (clés Signal) : à sauvegarder, à ne jamais perdre.
+# The linked account's data (Signal keys): back it up, never lose it.
 Volume=signal-data:/home/.local/share/signal-cli
-# Réseau pasta (Podman sans root) : la route et le DNS de la machine sont copiés au démarrage du conteneur. Quand
-# le Wi-Fi change de réseau, le conteneur reste sans route ni DNS : les textes passent encore par une connexion
-# déjà ouverte, mais chaque image, GIF ou mème échoue (« UnknownHostException: cdn3.signal.org », 2026-11-07).
-# Le contrôle de santé vérifie donc aussi le DNS ; trois échecs d'affilée tuent le conteneur, que systemd relance
-# avec le réseau du moment.
+# pasta network (rootless Podman): the machine's route and DNS are copied when the container starts. When the
+# Wi-Fi changes network, the container is left without route or DNS: texts still pass over a connection already
+# open, but every image, GIF or meme fails ("UnknownHostException: cdn3.signal.org", 2026-11-07). So the health
+# check tests DNS too; three failures in a row kill the container, which systemd restarts with the current
+# network.
 HealthCmd=sh -c 'curl -fsS http://localhost:8080/v1/health >/dev/null && getent hosts chat.signal.org >/dev/null'
 HealthInterval=60s
 HealthTimeout=10s

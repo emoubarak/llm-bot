@@ -1,9 +1,9 @@
 """Minimal async OpenAI-compatible client: chat completions, image generation, audio input.
 
 Only what the bot needs, on top of httpx, so one client covers the three
-endpoints without three SDKs. Chat can be served either by OpenRouter or by a
-local OpenAI-compatible server (llama-swap, llama-server, vLLM, Ollama); images
-and voice notes stay on OpenRouter, the only one of the two that offers them.
+endpoints without three SDKs. Chat, images and audio input each have their own
+address: any OpenAI-compatible server or vendor. OpenRouter is one of them, and
+the only one sent its own routing fields; its Image API is also spoken here.
 """
 from __future__ import annotations
 
@@ -123,11 +123,11 @@ def data_url(data: bytes, media_type: str) -> str:
 
 
 class OpenRouter:
-    """OpenRouter for everything, or a local server for chat and OpenRouter for the rest.
+    """The model client (the name predates the choice of providers).
 
-    `base_url` and `api_key` are the chat endpoint: OpenRouter by default, or a
-    local OpenAI-compatible server (no key) when the bot is configured with
-    LOCAL_BASE_URL. Image generation and audio input always go to OpenRouter.
+    `base_url` and `api_key` are the chat endpoint; `local` marks a server on your own machine or network
+    (LOCAL_BASE_URL). `image` and `audio` are (base_url, api_key) for those two jobs; without them, a key given with a
+    local server is an OpenRouter key and serves both.
     """
 
     def __init__(
@@ -139,6 +139,8 @@ class OpenRouter:
         timeout: float = 180.0,
         client: httpx.AsyncClient | None = None,
         also_when_loaded: list[str] | None = None,
+        image: tuple[str, str] | None = None,
+        audio: tuple[str, str] | None = None,
     ) -> None:
         self._timeout = timeout
         # Other local models the bot may use when one of them is already loaded and its own is not: another
@@ -151,62 +153,74 @@ class OpenRouter:
         # A local server serves one request at a time (and a model swap can take minutes): chat calls take
         # turns by priority (see Turns), and a call's deadline starts when its turn does, not while it waits.
         self._local_turn = Turns()
-        self._build(api_key, base_url, local, client)
+        self._build(api_key, base_url, local, client, image, audio)
 
-    def _build(self, api_key: str, base_url: str, local: bool, client: httpx.AsyncClient | None = None) -> None:
+    def _build(self, api_key: str, base_url: str, local: bool, client: httpx.AsyncClient | None = None,
+               image: tuple[str, str] | None = None, audio: tuple[str, str] | None = None) -> None:
         self.local = local
+        # OpenRouter's own request fields (routing, cost, reasoning) go to OpenRouter only
+        self.routed = not local and base_url.rstrip("/") == BASE_URL
         headers = {"X-Title": "signal-llm-bot"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        if not local:
+        if self.routed:
             headers["HTTP-Referer"] = "https://github.com/emoubarak/signal-bot"
         # a local server can take minutes to swap a model in: the HTTP timeout must not cut the
         # request before LOCAL_CHAT_DEADLINE does (it did at 180 s, as an empty "network error")
         timeout = max(self._timeout, LOCAL_CHAT_DEADLINE + 30) if local else self._timeout
         self._client = client or httpx.AsyncClient(base_url=base_url, timeout=timeout, headers=headers)
-        # Images and voice notes are OpenRouter-only: a second client, only built
-        # when chat is local and the key is set.
-        self._openrouter: httpx.AsyncClient | None = None
-        if local and api_key:
-            self._openrouter = httpx.AsyncClient(
-                base_url=BASE_URL,
-                timeout=self._timeout,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "HTTP-Referer": "https://github.com/emoubarak/signal-bot",
-                    "X-Title": "signal-llm-bot",
-                },
-            )
+        # Images and voice notes: their own clients when they have an address other than chat's.
+        legacy = (BASE_URL, api_key) if local and api_key else None
+        self._media: dict[str, tuple[httpx.AsyncClient, str]] = {}
+        for job, given in (("image", image), ("audio", audio)):
+            url, key = given or legacy or (None, "")
+            if url:
+                own = url.rstrip("/") != base_url.rstrip("/") or key != api_key
+                self._media[job] = (self._media_http(url, key) if own else self._client, url.rstrip("/"))
+        self._openrouter: httpx.AsyncClient | None = next(
+            (c for c, url in self._media.values() if url == BASE_URL and c is not self._client), None)
 
-    def reconfigure(self, api_key: str, *, base_url: str = BASE_URL, local: bool = False) -> None:
+    def _media_http(self, url: str, key: str) -> httpx.AsyncClient:
+        headers = {"X-Title": "signal-llm-bot"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        if url.rstrip("/") == BASE_URL:
+            headers["HTTP-Referer"] = "https://github.com/emoubarak/signal-bot"
+        return httpx.AsyncClient(base_url=url, timeout=self._timeout, headers=headers)
+
+    def reconfigure(self, api_key: str, *, base_url: str = BASE_URL, local: bool = False,
+                    image: tuple[str, str] | None = None, audio: tuple[str, str] | None = None) -> None:
         """Switch provider or key while the bot runs (admin page). New requests use the new clients;
         the old ones are kept until close() so a request in flight is not cut."""
-        self._retired.extend(c for c in (self._client, self._openrouter) if c is not None)
-        self._build(api_key, base_url, local)
+        self._retired.extend(self._clients())
+        self._build(api_key, base_url, local, None, image, audio)
         self._models = None
 
-    @property
-    def _media_client(self) -> httpx.AsyncClient:
-        """The client for OpenRouter-only endpoints (images, audio input)."""
-        if self.local and self._openrouter is None:
-            # chat is local and no key is set: these two endpoints were switched off
-            # in the settings, so reaching here is a configuration mistake
-            raise OpenRouterError("images and voice notes need OPENROUTER_API_KEY "
-                                  "(a local chat server serves neither)", "no_key")
-        return self._openrouter or self._client
+    def _media_client(self, job: str) -> tuple[httpx.AsyncClient, str]:
+        """Client and address for images or audio input."""
+        if job in self._media:
+            return self._media[job]
+        if self.local:
+            # chat is local and nothing serves this job: it was switched off in the
+            # settings, so reaching here is a configuration mistake
+            variable = job.upper()
+            raise OpenRouterError(f"no {job} engine: set {variable}_BASE_URL (and {variable}_API_KEY), "
+                                  "or OPENROUTER_API_KEY", "no_key")
+        return self._client, str(self._client.base_url).rstrip("/")
+
+    def _clients(self) -> list[httpx.AsyncClient]:
+        return list(dict.fromkeys([self._client, *(c for c, _ in self._media.values())]))
 
     async def close(self) -> None:
-        await self._client.aclose()
-        if self._openrouter is not None:
-            await self._openrouter.aclose()
-        for old in self._retired:
-            await old.aclose()
+        for client in dict.fromkeys([*self._clients(), *self._retired]):
+            await client.aclose()
 
     async def _post(self, path: str, payload: dict, deadline: float,
-                    client: httpx.AsyncClient | None = None) -> dict:
+                    client: httpx.AsyncClient | None = None, files: list | None = None) -> dict:
         client = client or self._client
         try:
-            resp = await asyncio.wait_for(client.post(path, json=payload), deadline)
+            request = client.post(path, data=payload, files=files) if files else client.post(path, json=payload)
+            resp = await asyncio.wait_for(request, deadline)
         except TimeoutError as e:
             raise OpenRouterError(f"no answer after {deadline:.0f} s", "timeout") from e
         except httpx.TimeoutException as e:
@@ -361,13 +375,13 @@ class OpenRouter:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        if not self.local:
+        if self.routed:
             payload["usage"] = {"include": True}
             # cheapest provider that supports the request (tools, images); open models vary up to 10x
             payload["provider"] = {"sort": "price"}
             # a chat bot's replies gain little from reasoning and it makes them 2-3x slower
             payload["reasoning"] = {"enabled": False}
-        else:
+        elif self.local:
             # same reason, for a local Qwen-style template (llama.cpp, vLLM): 7-14 s down to 2-4 s per answer
             payload["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
@@ -384,7 +398,7 @@ class OpenRouter:
         except OpenRouterError as e:
             # the cheapest provider hangs: let OpenRouter route to any other one.
             # A local server has only itself to fall back to.
-            if e.status != "timeout" or self.local:
+            if e.status != "timeout" or not self.routed:
                 raise
             logger.warning("chat %s: %s, retrying with default routing", model, e)
             del payload["provider"]
@@ -414,7 +428,8 @@ class OpenRouter:
             result.truncated = True
         return result
 
-    async def transcribe_local(self, *, base_url: str, audio: bytes, audio_format: str, language: str = "") -> str:
+    async def transcribe_local(self, *, base_url: str, audio: bytes, audio_format: str, language: str = "",
+                               api_key: str = "", model: str = "") -> str:
         """Voice note to text on a local OpenAI-compatible speech server (`/audio/transcriptions`, multipart),
         language detected by the server. No word boost for the bot's name: NeMo Parakeet ignores both
         `prompt` and `speech_contexts` (no language model in its decoder, 2026-11-07). `language` is for a
@@ -422,7 +437,8 @@ class OpenRouter:
         try:
             async with httpx.AsyncClient(timeout=LOCAL_STT_DEADLINE) as client:
                 resp = await client.post(f"{base_url}/audio/transcriptions",
-                                         data={"language": language} if language else {},
+                                         data={k: v for k, v in (("language", language), ("model", model)) if v},
+                                         headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
                                          files={"file": (f"voice.{audio_format}", audio, f"audio/{audio_format}")})
         except httpx.HTTPError as e:
             raise OpenRouterError(f"speech server: {e or type(e).__name__}") from e
@@ -436,8 +452,8 @@ class OpenRouter:
         return (text or "").strip()
 
     async def transcribe(self, *, model: str, audio: bytes, audio_format: str, prompt: str) -> ChatResult:
-        """Voice note to text. Audio input is an OpenRouter (Gemini-class) feature:
-        a local text model ignores the audio part, so this always goes to OpenRouter."""
+        """Voice note to text with a model that takes audio input, on the audio engine
+        (a local text model ignores the audio part)."""
         messages = [{
             "role": "user",
             "content": [
@@ -447,9 +463,11 @@ class OpenRouter:
         }]
         payload = {
             "model": model, "messages": messages, "temperature": 0.0, "max_tokens": 2000,
-            "usage": {"include": True},
         }
-        body = await self._post("/chat/completions", payload, CHAT_DEADLINE, client=self._media_client)
+        client, url = self._media_client("audio")
+        if url == BASE_URL:
+            payload["usage"] = {"include": True}
+        body = await self._post("/chat/completions", payload, CHAT_DEADLINE, client=client)
         choice = (body.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         content = message.get("content")
@@ -471,15 +489,18 @@ class OpenRouter:
         aspect_ratio: str = "1:1",
         references: list[tuple[bytes, str]] | None = None,
     ) -> ImageResult:
-        """Text-to-image, or image-to-image when `references` are given.
-        OpenRouter only: a local chat server serves no /images endpoint."""
+        """Text-to-image, or image-to-image when `references` are given, on the image engine: OpenRouter's Image API
+        at OpenRouter, the OpenAI one (/images/generations and /images/edits) anywhere else."""
+        client, url = self._media_client("image")
+        if url != BASE_URL:
+            return await self._openai_image(client, model, prompt, aspect_ratio, references)
         payload: dict = {"model": model, "prompt": prompt, "aspect_ratio": aspect_ratio, "n": 1}
         if references:
             payload["input_references"] = [
                 {"type": "image_url", "image_url": {"url": data_url(data, media_type)}}
                 for data, media_type in references
             ]
-        body = await self._post("/images", payload, IMAGE_DEADLINE, client=self._media_client)
+        body = await self._post("/images", payload, IMAGE_DEADLINE, client=client)
         items = body.get("data") or []
         if not items or not items[0].get("b64_json"):
             raise OpenRouterError("no image in response")
@@ -491,6 +512,38 @@ class OpenRouter:
             model=model,
             cost=cost,
         )
+
+    async def _openai_image(self, client: httpx.AsyncClient, model: str, prompt: str, aspect_ratio: str,
+                            references: list[tuple[bytes, str]] | None) -> ImageResult:
+        width, _, height = aspect_ratio.partition(":")
+        try:
+            ratio = float(width) / float(height)
+        except (ValueError, ZeroDivisionError):
+            ratio = 1.0
+        size = "1536x1024" if ratio > 1.1 else "1024x1536" if ratio < 0.9 else "1024x1024"
+        payload = {"model": model, "prompt": prompt, "size": size, "n": 1}
+        if references:
+            files = [("image[]", (f"reference{n}.{media_type.split('/')[-1]}", data, media_type))
+                     for n, (data, media_type) in enumerate(references)]
+            body = await self._post("/images/edits", payload, IMAGE_DEADLINE, client=client, files=files)
+        else:
+            body = await self._post("/images/generations", payload, IMAGE_DEADLINE, client=client)
+        item = (body.get("data") or [{}])[0]
+        media_type = "image/png"
+        if item.get("b64_json"):
+            data = base64.b64decode(item["b64_json"])
+        elif item.get("url"):
+            try:
+                async with httpx.AsyncClient(timeout=IMAGE_DEADLINE) as download:
+                    answer = await download.get(item["url"])
+                    answer.raise_for_status()
+            except httpx.HTTPError as e:
+                raise OpenRouterError(f"cannot download the image: {type(e).__name__}") from e
+            data, media_type = answer.content, answer.headers.get("content-type", media_type).split(";")[0]
+        else:
+            raise OpenRouterError("no image in response")
+        logger.info("image %s", model)
+        return ImageResult(data=data, media_type=media_type, model=model)
 
     # ── models ──────────────────────────────────────────────────────────────
 

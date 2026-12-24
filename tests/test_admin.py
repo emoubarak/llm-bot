@@ -21,7 +21,7 @@ TOKEN = "correct horse battery"
 
 def make_env(**overrides) -> Settings:
     base = dict(signal_service="127.0.0.1:1", phone_number="+33612345678", openrouter_api_key="sk-or-secret-0123456789",
-                local_base_url="http://127.0.0.1:8089/v1", chat_model="m", bot_name="Sig", bot_aliases=["sigsig"],
+                local_base_url="http://127.0.0.1:8089/v1", chat_model="m", image_model="test/image", bot_name="Sig", bot_aliases=["sigsig"],
                 admin_token=TOKEN, admin_host="127.0.0.1", admin_port=0, data_dir=Path(tempfile.mkdtemp(prefix="admin-test-")))
     return Settings(**{**base, **overrides})
 

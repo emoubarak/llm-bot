@@ -1,0 +1,6 @@
+name = "signal-bot"
+summary = "A language-model bot for Signal groups, with an admin page, on any OpenAI-compatible engine."
+command = "signal-bot"
+skill = "skills/signal-bot"
+approvals = false
+engine = true

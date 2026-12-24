@@ -118,9 +118,10 @@ def test_empty_image_and_transcribe_models_disable_those_capabilities():
     assert not s.transcription_enabled
 
 
-def test_defaults_keep_images_and_transcription_on():
+def test_no_model_is_chosen_for_you():
     s = Settings.from_env({"SIGNAL_SERVICE": "s", "PHONE_NUMBER": "p", "OPENROUTER_API_KEY": "k"})
-    assert s.images_enabled and s.transcription_enabled
+    assert (s.chat_model, s.image_model, s.transcribe_model) == ("", "", "")
+    assert not s.images_enabled and not s.transcription_enabled
 
 
 def test_image_tool_is_not_offered_when_images_are_off():

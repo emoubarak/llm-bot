@@ -63,7 +63,7 @@ CATALOG_TTL = 1800
 
 # label, one-line help (English: this page is read by a person), group
 TOOL_INFO = {
-    "generate_image": ("Create images", "Draws or edits an image on request. Paid per image, through OpenRouter.", "Images"),
+    "generate_image": ("Create images", "Draws or edits an image on request, on the image engine (a hosted one bills per image).", "Images"),
     "send_gif": ("Send a GIF", "Reacts with an animated GIF found on Klipy. Free.", "Images"),
     "make_meme": ("Make a meme", "Replies with a meme (Drake, Distracted Boyfriend…) captioned on the requested subject, using memegen.link. Free.", "Images"),
     "web_search": ("Search the web", "Finds recent information (scores, prices, news) with DuckDuckGo. Free.", "Internet"),
@@ -237,8 +237,8 @@ class AdminService:
         return {
             "bot_name": s.bot_name,
             "uptime_seconds": int(time.time() - self.started_at),
-            "provider": "local" if s.local_chat else "openrouter",
-            "endpoint": _hide_credentials(s.local_base_url) or "openrouter.ai",
+            "provider": s.provider,
+            "endpoint": _hide_credentials(s.local_base_url or s.chat_base_url) or "openrouter.ai",
             "chat_model": s.chat_model,
             "messages": n_messages, "chats": n_chats, "last_message_ts": last,
             "cost_24h": round(cost_day, 4), "cost_30d": round(cost_month, 4),
@@ -305,7 +305,7 @@ class AdminService:
 
     def _after_apply(self, old: Settings, new: Settings) -> None:
         if (old.local_base_url, old.openrouter_api_key) != (new.local_base_url, new.openrouter_api_key):
-            self.llm.reconfigure(new.openrouter_api_key, base_url=new.local_base_url or BASE_URL, local=new.local_chat)
+            self.llm.reconfigure(**new.client_arguments())
         if (old.bot_name, old.bot_aliases, old.timezone) != (new.bot_name, new.bot_aliases, new.timezone):
             self.handler.refresh()
 
@@ -316,10 +316,14 @@ class AdminService:
         s = self.live.snapshot
         base = s.local_base_url if base_url is None else base_url
         key = api_key or s.openrouter_api_key
+        custom = not base and not api_key and s.chat_base_url
+        headers = {}
+        if custom:
+            base, headers = s.chat_base_url, {"Authorization": f"Bearer {s.chat_api_key}"} if s.chat_api_key else {}
         try:
             if base:
                 base = rc.coerce("local_base_url", base)
-                r = httpx.get(base + "/models", timeout=8)
+                r = httpx.get(base + "/models", headers=headers, timeout=8)
                 r.raise_for_status()
                 body = r.json()
                 data = body.get("data") if isinstance(body, dict) else None

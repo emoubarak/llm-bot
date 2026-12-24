@@ -12,7 +12,7 @@ from llmbot.admin import AdminService, auth_off
 from llmbot.config import LiveSettings, Settings
 from llmbot.handler import LLMHandler
 from llmbot.media import cleanup_attachments, ffmpeg_available
-from llmbot.openrouter import BASE_URL, OpenRouter
+from llmbot.openrouter import OpenRouter
 from llmbot.personas import Registry
 from llmbot.changelog import ChangelogService
 from llmbot.deploys import DeployService
@@ -64,12 +64,9 @@ def main() -> None:
     if not ffmpeg_available() and settings.transcription_enabled:
         log.warning("ffmpeg not found: voice notes are sent raw to the model (may fail on some formats)")
 
-    llm = OpenRouter(
-        settings.openrouter_api_key,
-        base_url=settings.local_base_url or BASE_URL,
-        local=settings.local_chat,
-        also_when_loaded=settings.local_also_models,
-    )
+    if not settings.chat_model:
+        raise SystemExit("CHAT_MODEL is not set: name the model your chat engine serves (there is no default)")
+    llm = OpenRouter(**settings.client_arguments(), also_when_loaded=settings.local_also_models)
     registry = Registry.load(ROOT / "prompts_custom.py")
     source = settings.chat_endpoint
     log.info("chat=%s (%s) image=%s transcribe=%s", settings.chat_model, source,
@@ -81,8 +78,8 @@ def main() -> None:
         log.info("image generation is off (IMAGE_MODEL empty)")
     if not settings.transcription_enabled:
         log.info("voice note transcription is off (TRANSCRIBE_MODEL and TRANSCRIBE_BASE_URL empty)")
-    if settings.describe_images and not settings.local_chat and not settings.openrouter_api_key:
-        log.warning("DESCRIBE_IMAGES needs a chat model: OPENROUTER_API_KEY or LOCAL_BASE_URL")
+    if settings.describe_images and not settings.chat_url:
+        log.warning("DESCRIBE_IMAGES needs a chat engine: LOCAL_BASE_URL, CHAT_BASE_URL or OPENROUTER_API_KEY")
 
     bot = SignalBot({
         "signal_service": settings.signal_service,

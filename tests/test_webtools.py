@@ -13,7 +13,8 @@ TZ = ZoneInfo("Europe/Paris")
 
 
 def settings(**overrides) -> Settings:
-    base = {"signal_service": "127.0.0.1:8080", "phone_number": "+33700000000", "openrouter_api_key": ""}
+    base = {"signal_service": "127.0.0.1:8080", "phone_number": "+33700000000", "openrouter_api_key": "",
+            "image_model": "test/image"}
     return Settings(**{**base, **overrides})
 
 

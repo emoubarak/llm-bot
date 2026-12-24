@@ -186,7 +186,8 @@ class Harness:
         self.llm = FakeLLM()
         self.settings = Settings(**{
             "signal_service": ChatTestCase.signal_service, "phone_number": BOT_NUMBER, "openrouter_api_key": "x",
-            "bot_name": "Jarvis", "data_dir": tmp_path, **settings_overrides,
+            "bot_name": "Jarvis", "data_dir": tmp_path, "chat_model": "test/chat",
+            "image_model": "test/image", "transcribe_model": "test/audio", **settings_overrides,
         })
         self.store = Store(":memory:")
         self.handler = LLMHandler(self.settings, self.store, self.llm, Registry.load(None))

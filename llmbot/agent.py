@@ -24,7 +24,7 @@ from llmbot.store import Store, StoredMessage
 logger = logging.getLogger("llmbot.agent")
 
 SILENCE = "[nothing]"
-# There is no local equivalent of OpenRouter's Image API: without an image model
+# Images need an image engine (IMAGE_BASE_URL or an OpenRouter key): without an image model
 # the tool is not offered at all, so the model cannot promise an image it cannot make.
 IMAGE_UNAVAILABLE = "Refused: image creation is disabled on this bot (empty IMAGE_MODEL in .env)."
 ASPECT_RATIOS = {"1:1", "1:2", "2:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9", "9:21", "auto"}
@@ -1445,10 +1445,9 @@ class Agent:
             msgs = [m for m in self.store.recent(req.chat_id, STATS_SCAN, before_ts=req.thread[-1].ts,
                                                  after_ts=req.context_start)
                     if not self._own(m) and not _WHO_IS_MOST.search(m.text or "")]
-            embedder = meaning.Embedder(self.settings.embed_base_url or self.settings.local_base_url
-                                        or "https://openrouter.ai/api/v1", self.settings.embed_model,
-                                        "" if (self.settings.embed_base_url or self.settings.local_base_url)
-                                        else self.settings.openrouter_api_key)
+            own = self.settings.embed_base_url or self.settings.local_base_url
+            embedder = meaning.Embedder(own or self.settings.chat_url, self.settings.embed_model,
+                                        "" if own else self.settings.chat_key)
             try:
                 return await meaning.rank(self.store, embedder, msgs, members, trait)
             except Exception as e:   # the embedding server is down or busy

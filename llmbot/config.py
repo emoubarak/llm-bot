@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from llmbot.openrouter import BASE_URL as OPENROUTER_URL
 from llmbot.prompts import PERSONALITY
 
 
@@ -31,8 +32,8 @@ MESSAGE_DEFAULTS = {
     "msg_which_group": "Which group should I post it in? {groups}",
     "msg_group_post_failed": "(could not post it in {group})",
     "msg_who_is": "Who is {name}? Tell me (a nickname of someone), or add their photo on the People page.",
-    "msg_gpu_pause": "Je suis en pause clope, j'arrive",
-    "msg_gpu_back": "Ah ça fait du bien par ou ça passe",
+    "msg_gpu_pause": "On a smoke break, back in a bit",
+    "msg_gpu_back": "Ah, that felt good. I am back",
 }
 MESSAGE_PLACEHOLDERS = {
     "msg_which_group": ("groups",), "msg_who_is": ("name",), "msg_group_post_failed": ("group",),
@@ -58,9 +59,9 @@ class Settings:
     # and as the chat endpoint when LOCAL_BASE_URL is not set.
     openrouter_api_key: str = ""
 
-    chat_model: str = "deepseek/deepseek-v4.1-flash"
-    image_model: str = "meta/muse-image"
-    transcribe_model: str = "google/gemini-3.1-flash-lite"
+    chat_model: str = ""
+    image_model: str = ""
+    transcribe_model: str = ""
     # A local speech-to-text server (OpenAI /audio/transcriptions, e.g. NeMo Parakeet): voice notes go there
     # first, and to TRANSCRIBE_MODEL on OpenRouter only when it fails or hears nothing.
     transcribe_base_url: str = ""
@@ -72,6 +73,19 @@ class Settings:
     # Local OpenAI-compatible chat endpoint (llama-swap, llama-server, vLLM…).
     # When set, chat goes there instead of OpenRouter, and it needs no key.
     local_base_url: str = ""
+
+    # One engine per job, each any OpenAI-compatible endpoint (base URL, key, model). Chat: LOCAL_BASE_URL (a server of
+    # yours, no key) or CHAT_BASE_URL + CHAT_API_KEY. Images and audio input: IMAGE_BASE_URL, AUDIO_BASE_URL and their
+    # keys. An OPENROUTER_API_KEY alone still means OpenRouter for whatever has no address of its own.
+    chat_base_url: str = ""
+    chat_api_key: str = ""
+    image_base_url: str = ""
+    image_api_key: str = ""
+    audio_base_url: str = ""
+    audio_api_key: str = ""
+    # For a hosted /audio/transcriptions server at TRANSCRIBE_BASE_URL: its key and model name (a local one needs none).
+    transcribe_api_key: str = ""
+    transcribe_server_model: str = ""
 
     bot_name: str = "Bot"
     # Other names people use to call the bot
@@ -168,7 +182,45 @@ class Settings:
 
     @property
     def chat_endpoint(self) -> str:
-        return self.local_base_url or "openrouter"
+        return self.local_base_url or self.chat_base_url or "openrouter"
+
+    @property
+    def provider(self) -> str:
+        """local, custom (CHAT_BASE_URL) or openrouter (an OpenRouter key and no address)."""
+        return "local" if self.local_base_url else "custom" if self.chat_base_url else "openrouter"
+
+    @property
+    def chat_url(self) -> str:
+        """Where chat goes; empty = nothing configured."""
+        return self.local_base_url or self.chat_base_url or (OPENROUTER_URL if self.openrouter_api_key else "")
+
+    @property
+    def chat_key(self) -> str:
+        # a local server has always been sent the OpenRouter key when one is set
+        return self.openrouter_api_key if self.provider != "custom" else self.chat_api_key
+
+    def _media(self, url: str, key: str) -> tuple[str, str] | None:
+        if url:
+            return url, key
+        return (OPENROUTER_URL, self.openrouter_api_key) if self.openrouter_api_key else None
+
+    @property
+    def image_endpoint(self) -> tuple[str, str] | None:
+        return self._media(self.image_base_url, self.image_api_key)
+
+    @property
+    def audio_endpoint(self) -> tuple[str, str] | None:
+        return self._media(self.audio_base_url, self.audio_api_key)
+
+    def client_arguments(self) -> dict:
+        """Keyword arguments of the model client (llmbot/openrouter.py)."""
+        arguments = {"api_key": self.chat_key, "base_url": self.chat_url, "local": self.local_chat}
+        # the client finds OpenRouter's image and audio by itself; only other arrangements are spelled out
+        for job, own, endpoint in (("image", self.image_base_url, self.image_endpoint),
+                                   ("audio", self.audio_base_url, self.audio_endpoint)):
+            if endpoint and (own or self.provider == "custom"):
+                arguments[job] = endpoint
+        return arguments
 
     @property
     def images_enabled(self) -> bool:
@@ -195,8 +247,9 @@ class Settings:
         local_base_url = (e.get("LOCAL_BASE_URL") or "").rstrip("/")
         api_key = e.get("OPENROUTER_API_KEY") or ""
         missing = [k for k in ("SIGNAL_SERVICE", "PHONE_NUMBER") if not e.get(k)]
-        if not local_base_url and not api_key:
-            missing.append("OPENROUTER_API_KEY (or LOCAL_BASE_URL for a local model)")
+        chat_base_url = (e.get("CHAT_BASE_URL") or "").rstrip("/")
+        if not local_base_url and not chat_base_url and not api_key:
+            missing.append("LOCAL_BASE_URL or CHAT_BASE_URL (or OPENROUTER_API_KEY)")
         if missing:
             raise RuntimeError(f"Missing environment variables: {', '.join(missing)} (see .env.example)")
         return cls(
@@ -210,6 +263,14 @@ class Settings:
             transcribe_retry_url=(e.get("TRANSCRIBE_RETRY_URL") or "").rstrip("/"),
             transcribe_language=e.get("TRANSCRIBE_LANGUAGE") or "",
             local_base_url=local_base_url,
+            chat_base_url=chat_base_url,
+            chat_api_key=e.get("CHAT_API_KEY") or "",
+            image_base_url=(e.get("IMAGE_BASE_URL") or "").rstrip("/"),
+            image_api_key=e.get("IMAGE_API_KEY") or "",
+            audio_base_url=(e.get("AUDIO_BASE_URL") or "").rstrip("/"),
+            audio_api_key=e.get("AUDIO_API_KEY") or "",
+            transcribe_api_key=e.get("TRANSCRIBE_API_KEY") or "",
+            transcribe_server_model=e.get("TRANSCRIBE_SERVER_MODEL") or "",
             bot_name=e.get("BOT_NAME") or cls.bot_name,
             bot_aliases=_list(e.get("BOT_ALIASES")),
             data_dir=Path(e.get("DATA_DIR") or "data"),

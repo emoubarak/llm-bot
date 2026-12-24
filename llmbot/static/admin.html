@@ -183,7 +183,7 @@ section.page.on{display:grid}
 .toast div{background:var(--card);box-shadow:var(--shadow2);border-radius:12px;padding:11px 16px;font-size:14px;font-weight:500;max-width:360px;animation:in .22s var(--ease)}
 .toast .ok{border-left:4px solid var(--ok)}.toast .bad{border-left:4px solid var(--bad)}
 
-/* fenêtres : <dialog> natif (Échap et le geste retour d'Android la ferment, le focus revient au bouton) */
+/* dialogs: native <dialog> (Escape and Android's back gesture close it, focus returns to the button) */
 dialog.modal{border:0;padding:0;background:transparent;color:var(--fg);width:min(420px,calc(100% - 32px));max-width:none;max-height:none;overflow:visible}
 dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
 @keyframes fade{from{opacity:0}to{opacity:1}}
@@ -199,7 +199,7 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
 .login .help:empty{display:none}
 
 @media (max-width:820px){
-  /* téléphone : barre d'onglets en bas (à portée du pouce), contenu sous la barre d'état */
+  /* phone: tab bar at the bottom (within thumb reach), content under the status bar */
   .app{grid-template-columns:1fr}
   .side{position:fixed;left:0;right:0;bottom:0;top:auto;height:auto;z-index:6;flex-direction:row;gap:0;
     padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);box-shadow:inset 0 .5px 0 var(--line2)}
@@ -215,7 +215,7 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
   .side nav .badge::before{display:none}
   main{padding:calc(14px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(84px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
   .app.dirty main{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
-  /* titre et boutons sur une ligne, les phrases d'aide sur toute la largeur dessous */
+  /* title and buttons on one line, help sentences full width below */
   .head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:center;margin-bottom:16px}
   .head>div:first-child{display:contents}
   .head>div:first-child>p{grid-column:1/-1}
@@ -238,7 +238,7 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
   .toast div{max-width:100%}
   html{scroll-padding-bottom:calc(170px + env(safe-area-inset-bottom))}
 }
-/* écran tactile : zones de toucher de 44 px, texte des champs à 16 px (pas de zoom au focus) */
+/* touch screen: 44 px touch targets, 16 px field text (no zoom on focus) */
 @media (pointer:coarse){
   .btn,.btn.sm{min-height:44px}
   .btn.sm{padding:8px 14px;font-size:14px}
@@ -251,7 +251,7 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
   .row{gap:12px}
 }
 @media (max-width:820px) and (pointer:coarse){
-  /* clavier ouvert : la barre d'onglets s'efface pour laisser la place au champ et à « Enregistrer » */
+  /* keyboard open: the tab bar hides to leave room for the field and Save */
   .kb .side{display:none}
   .kb .savebar{bottom:0}
   .kb .app.dirty main,.kb main{padding-bottom:110px}
@@ -368,13 +368,13 @@ function confirmBox(title, text, okLabel, danger) {
   });
 }
 
-/* ---------- thème ---------- */
+/* ---------- theme ---------- */
 const BAR = { light: "#f5f5f7", dark: "#000000" };   // the page background, for the phone's status bar
 function syncThemeColor() {
   const t = document.documentElement.dataset.theme;
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = BAR[t || (m.media.includes("dark") ? "dark" : "light")];
 }
-try { const t = localStorage.getItem("admin-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* stockage bloqué */ }
+try { const t = localStorage.getItem("admin-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }
 syncThemeColor();
 function toggleTheme() {
   const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light");
@@ -398,14 +398,14 @@ if (window.top !== window) {
   for (const o of HUB_ORIGINS) parent.postMessage({ hub: "ready" }, o);
 }
 
-/* ---------- libellés des réglages ---------- */
+/* ---------- setting labels ---------- */
 const DEF = {
   local_base_url: ["Local server address", "An OpenAI-compatible server: llama-swap, llama-server, Ollama or vLLM.", "http://127.0.0.1:8089/v1"],
-  chat_model: ["Chat model", "The model that writes the replies. With a local server, the name that server knows.", "deepseek/deepseek-v4.1-flash"],
-  image_model: ["Image model", "Leave empty to turn image creation off. Always done by OpenRouter, even with a local server.", "meta/muse-image"],
-  transcribe_base_url: ["Local voice note transcription server", "An OpenAI-compatible speech server (/audio/transcriptions), for example Parakeet. Free, nothing leaves your machine. Empty = OpenRouter.", "http://127.0.0.1:8094/v1"],
-  transcribe_model: ["Voice note transcription model", "On OpenRouter. With a local transcription server it is only used if that server fails or hears nothing. Empty everywhere = voice notes are not transcribed.", "google/gemini-3.1-flash-lite"],
-  openrouter_api_key: ["OpenRouter key", "Used for replies (when OpenRouter is the provider), images and voice notes."],
+  chat_model: ["Chat model", "The model that writes the replies. With a local server, the name that server knows.", "model name"],
+  image_model: ["Image model", "Leave empty to turn image creation off. Made by the image engine: IMAGE_BASE_URL, or OpenRouter with its key.", "model name"],
+  transcribe_base_url: ["Local voice note transcription server", "An OpenAI-compatible speech server (/audio/transcriptions), for example Parakeet. Free, nothing leaves your machine. Empty = the audio engine.", "http://127.0.0.1:8094/v1"],
+  transcribe_model: ["Voice note transcription model", "A model that takes audio input, on the audio engine (AUDIO_BASE_URL, or OpenRouter). With a local transcription server it is only used if that server fails or hears nothing. Empty everywhere = voice notes are not transcribed.", "model name"],
+  openrouter_api_key: ["OpenRouter key", "Used for whatever has no address of its own: replies, images, voice notes."],
   klipy_api_key: ["Klipy key", "Free: create an account at partner.klipy.com, then open \u201cAPI Keys\u201d."],
   web_tools: ["Free tools (web, weather, calculator)", "Master switch for web search, reading links, weather, time and the calculator."],
   phone_number: ["Bot number", "The Signal account the bot uses, in the format +33612345678.", "+33612345678"],
@@ -435,7 +435,7 @@ const DEF = {
   msg_model_error: ["Model did not answer", "{error} = the reason the model gave."],
   msg_unexpected_error: ["Unexpected error", "Posted when something unforeseen broke while answering."],
   msg_lost_in_tools: ["Lost in its tools", "Posted when the model ends on a tool call instead of an answer."],
-  msg_restarted: ["Restart message to the owner", "{model} = the model in use, {where} = \u201clocally\u201d or \u201con OpenRouter\u201d."],
+  msg_restarted: ["Restart message to the owner", "{model} = the model in use, {where} = \u201clocally\u201d, \u201con OpenRouter\u201d or \u201con a hosted model\u201d."],
   msg_reminder_late: ["Late reminder suffix", "Added after a reminder that was posted late because the bot was offline."],
   msg_which_group: ["Which group for the image", "Asked in private when an image of people is ready and their group is unclear. {groups} = the groups."],
   msg_gpu_pause: ["GPU busy: pause", "The reply to every message addressed to the bot while it is paused (see Behavior, GPU pause). The model is not called."],
@@ -451,7 +451,7 @@ const TRY = {
   pick_random: ["Choices separated by commas", "pizza, sushi, burger"],
 };
 
-/* ---------- icônes (Lucide, licence ISC) ---------- */
+/* ---------- icons (Lucide, ISC license) ---------- */
 const ICONS = {
   overview: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
   provider: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
@@ -467,9 +467,9 @@ function icon(name) {
   return el;
 }
 
-/* ---------- état ---------- */
-let S = null;          // état du serveur
-let D = null;          // brouillon : ce qui est tapé et pas encore enregistré
+/* ---------- state ---------- */
+let S = null;          // server state
+let D = null;          // draft: typed and not saved yet
 const IDS = ["overview", "provider", "tools", "people", "account", "behavior"];
 let page = IDS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
 let signal = null;
@@ -606,7 +606,7 @@ function pageOverview() {
   if (S.restart_pending.length) out.push(h("div", { class: "banner warn" }, h("span", null, h("b", null, "A restart is needed "), "to apply: " + S.restart_pending.map(k => (DEF[k] || [k])[0].toLowerCase()).join(", ") + "."),
     h("button", { class: "btn sm", onclick: restart }, "Restart now")));
   out.push(h("div", { class: "cards3" },
-    statCard("Provider", st.provider === "local" ? "Local server" : "OpenRouter", st.chat_model),
+    statCard("Provider", st.provider === "local" ? "Local server" : st.provider === "custom" ? "Custom endpoint" : "OpenRouter", st.chat_model),
     statCard("Signal", sigPill, sig ? (sig.phone_number || "No number") : "", null),
     statCard("In the database", plural(st.messages, "message", "messages"), plural(st.chats, "conversation", "conversations") + " · last: " + ago(st.last_message_ts)),
     statCard("Bot cost", money(st.cost_24h), "over 24 h · " + money(st.cost_30d) + " over 30 days"),
@@ -628,13 +628,14 @@ function pageProvider() {
   const local = !!(D.values.local_base_url);
   const mode = h("div", { class: "seg", role: "tablist" },
     h("button", { class: local ? "on" : "", role: "tab", "aria-selected": local ? "true" : "false", onclick: () => { D.values.local_base_url = lastLocalUrl || "http://127.0.0.1:8089/v1"; D.reset.delete("local_base_url"); providerMsg = null; render(); } }, "Local server"),
-    h("button", { class: local ? "" : "on", role: "tab", "aria-selected": local ? "false" : "true", onclick: () => { if (D.values.local_base_url) lastLocalUrl = D.values.local_base_url; D.values.local_base_url = ""; D.reset.delete("local_base_url"); providerMsg = null; render(); } }, "OpenRouter"));
+    h("button", { class: local ? "" : "on", role: "tab", "aria-selected": local ? "false" : "true", onclick: () => { if (D.values.local_base_url) lastLocalUrl = D.values.local_base_url; D.values.local_base_url = ""; D.reset.delete("local_base_url"); providerMsg = null; render(); } }, S.status.provider === "custom" ? "Hosted endpoint" : "OpenRouter"));
   const testBtn = h("button", { class: "btn sm", type: "button", onclick: testProvider }, "Test connection");
   const msg = providerMsg ? h("span", { class: "pill " + (providerMsg.ok ? "ok" : "bad") }, providerMsg.message) : null;
   const cards = [];
   cards.push(h("div", { class: "card stack" },
     h("div", null, h("h3", null, "Who writes the replies"), h("p", { class: "lead" }, local
       ? "The bot talks to a server on your network: nothing leaves your machine for the conversation."
+      : S.status.provider === "custom" ? "The bot sends the conversation to the endpoint of CHAT_BASE_URL (" + S.status.endpoint + "), on its terms."
       : "The bot sends the conversation to OpenRouter, which runs the model and bills per use.")),
     mode,
     local ? textField("local_base_url") : (S.fields.local_base_url.env_value || D.reset.has("local_base_url") ? h("div", { class: "f" },
@@ -643,7 +644,7 @@ function pageProvider() {
     h("datalist", { id: "dl-chat" }, (local ? localModels : models.chat).slice(0, 400).map(m => h("option", { value: m }))),
     h("div", { class: "row" }, testBtn, msg)));
   cards.push(h("div", { class: "card stack" },
-    h("div", null, h("h3", null, "OpenRouter"), h("p", { class: "lead" }, "Even with a local server, images go through OpenRouter. So do voice notes, unless a local transcription server is set.")),
+    h("div", null, h("h3", null, "Images and voice notes"), h("p", { class: "lead" }, "Images and voice notes go to IMAGE_BASE_URL and AUDIO_BASE_URL when set, otherwise to OpenRouter with this key. A local transcription server comes first for voice notes.")),
     secretField("openrouter_api_key", { test: local ? null : null }),
     textField("image_model", { list: "dl-image" }), h("datalist", { id: "dl-image" }, models.image.slice(0, 300).map(m => h("option", { value: m }))),
     textField("transcribe_base_url"),
@@ -918,7 +919,7 @@ async function save() {
 async function refreshModels() { try { models = await api("GET", "/api/models"); render(); } catch (e) { /* suggestions seulement */ } }
 
 /* ---------- affichage ---------- */
-function update() { // frappe : met à jour la barre d'enregistrement sans reconstruire les champs (garde le focus)
+function update() { // typing: update the save bar without rebuilding the fields (keeps focus)
   const n = changedKeys().length;
   const bar = $("#savebar");
   if (!bar) return;

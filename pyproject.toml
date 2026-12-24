@@ -1,7 +1,7 @@
 [project]
 name = "signal-llm-bot"
 version = "2.0.0"
-description = "Signal bot backed by OpenRouter: chat, summaries, image generation/editing, voice note transcription"
+description = "Language-model bot for Signal groups on any OpenAI-compatible engine: chat, summaries, images, voice notes"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
