@@ -195,3 +195,71 @@ def test_admin_validates_and_reconfigures_openrouter_fallback(tmp_path):
         assert llm._fallback is not None
     finally:
         svc.stop()
+
+
+async def test_mandatory_reasoning_model_switches_from_disabled_to_minimal_and_caches():
+    seen: list[dict] = []
+
+    async def local_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": {"message": "upstream exited"}})
+
+    async def fb_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if body.get("reasoning") == {"enabled": False}:
+            return httpx.Response(400, json={
+                "error": {"message": "Reasoning is mandatory for this endpoint and cannot be disabled."}
+            })
+        return httpx.Response(200, json={
+            "model": "meta/muse-ember-1.1",
+            "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+            "usage": {"cost": 0.0001},
+        })
+
+    llm = OpenRouter(
+        "or-key", base_url=LOCAL_URL, local=True, fallback_model="meta/muse-ember-1.1",
+        client=httpx.AsyncClient(base_url=LOCAL_URL, transport=httpx.MockTransport(local_handler)),
+        fallback_client=httpx.AsyncClient(base_url=BASE_URL, transport=httpx.MockTransport(fb_handler)),
+    )
+    res1 = await llm.chat(model="meta/muse-ember-1.1", messages=[{"role": "user", "content": "hi"}], max_tokens=300)
+    assert res1.text == "ok"
+    assert seen[0]["reasoning"] == {"enabled": False}
+    assert seen[1]["reasoning"] == {"effort": "minimal"}
+    assert seen[1]["max_tokens"] == 800
+
+    # Second call uses cached minimal reasoning straight away with zero 400 round-trip
+    res2 = await llm.chat(model="meta/muse-ember-1.1", messages=[{"role": "user", "content": "hi2"}], max_tokens=300)
+    assert res2.text == "ok"
+    assert len(seen) == 3
+    assert seen[2]["reasoning"] == {"effort": "minimal"}
+    assert seen[2]["max_tokens"] == 800
+
+
+async def test_mandatory_reasoning_falls_through_minimal_to_low_and_keeps_non_reasoning_400():
+    seen: list[dict] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append(body)
+        if body.get("reasoning") == {"enabled": False}:
+            return httpx.Response(400, json={"error": {"message": "Reasoning is mandatory and cannot be disabled."}})
+        if body.get("reasoning") == {"effort": "minimal"}:
+            return httpx.Response(400, json={"error": {"message": "reasoning effort 'minimal' unsupported"}})
+        return httpx.Response(200, json={
+            "model": "some/model",
+            "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        })
+
+    llm = OpenRouter("or-key", client=httpx.AsyncClient(base_url=BASE_URL, transport=httpx.MockTransport(handler)))
+    res = await llm.chat(model="some/model", messages=[{"role": "user", "content": "hi"}], max_tokens=200)
+    assert res.text == "ok"
+    assert [s.get("reasoning") for s in seen] == [{"enabled": False}, {"effort": "minimal"}, {"effort": "low"}]
+
+    async def bad_image_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"message": "image could not be decoded"}})
+
+    llm2 = OpenRouter(
+        "or-key", client=httpx.AsyncClient(base_url=BASE_URL, transport=httpx.MockTransport(bad_image_handler)),
+    )
+    with pytest.raises(OpenRouterError, match="image could not be decoded"):
+        await llm2.chat(model="other/model", messages=[{"role": "user", "content": "hi"}])

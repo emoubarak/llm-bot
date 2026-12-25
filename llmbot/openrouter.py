@@ -154,6 +154,7 @@ class OpenRouter:
         # clients replaced by reconfigure(): requests in flight may still use them, closed with the bot
         self._retired: list[httpx.AsyncClient] = []
         self._models: dict[str, ModelInfo] | None = None
+        self._reasoning_modes: dict[str, dict | None] = {}
         # A local server serves one request at a time (and a model swap can take minutes): chat calls take
         # turns by priority (see Turns), and a call's deadline starts when its turn does, not while it waits.
         self._local_turn = Turns()
@@ -208,6 +209,7 @@ class OpenRouter:
         self._retired.extend(self._clients())
         self._build(api_key, base_url, local, None, image, audio, fallback_model)
         self._models = None
+        self._reasoning_modes = {}
 
     def _media_client(self, job: str) -> tuple[httpx.AsyncClient, str]:
         """Client and address for images or audio input."""
@@ -371,8 +373,9 @@ class OpenRouter:
                 saw_modalities = True
         return not saw_modalities
 
-    @staticmethod
-    def _build_payload(*, model: str, messages: list[dict], temperature: float, max_tokens: int,
+    _REASONING_FALLBACKS: tuple[dict | None, ...] = ({"effort": "minimal"}, {"effort": "low"}, None)
+
+    def _build_payload(self, *, model: str, messages: list[dict], temperature: float, max_tokens: int,
                        tools: list[dict] | None, routed: bool, local: bool) -> dict:
         payload = {
             "model": model,
@@ -384,8 +387,16 @@ class OpenRouter:
             payload["usage"] = {"include": True}
             # cheapest provider that supports the request (tools, images); open models vary up to 10x
             payload["provider"] = {"sort": "price"}
-            # a chat bot's replies gain little from reasoning and it makes them 2-3x slower
-            payload["reasoning"] = {"enabled": False}
+            # a chat bot's replies gain little from reasoning and it makes them 2-3x slower;
+            # models that reject disabling reasoning keep their cached working mode
+            if model in self._reasoning_modes:
+                mode = self._reasoning_modes[model]
+                if mode is not None:
+                    payload["reasoning"] = mode
+                if max_tokens < 800:
+                    payload["max_tokens"] = 800
+            else:
+                payload["reasoning"] = {"enabled": False}
         elif local:
             # same reason, for a local Qwen-style template (llama.cpp, vLLM): 7-14 s down to 2-4 s per answer
             payload["chat_template_kwargs"] = {"enable_thinking": False}
@@ -398,14 +409,32 @@ class OpenRouter:
         return err.status is None or err.status == "timeout" or (isinstance(err.status, int) and err.status >= 500)
 
     async def _post_openrouter(self, client: httpx.AsyncClient, payload: dict) -> dict:
-        try:
-            return await self._post("/chat/completions", payload, CHAT_DEADLINE, client=client)
-        except OpenRouterError as e:
-            if e.status != "timeout" or "provider" not in payload:
+        cur = dict(payload)
+        model = str(cur.get("model") or "")
+        cached = self._reasoning_modes[model] if model in self._reasoning_modes else "unset"
+        idx = (self._REASONING_FALLBACKS.index(cached) + 1) if cached in self._REASONING_FALLBACKS else 0
+        for _ in range(5):
+            try:
+                return await self._post("/chat/completions", cur, CHAT_DEADLINE, client=client)
+            except OpenRouterError as e:
+                if e.status == "timeout" and "provider" in cur:
+                    logger.warning("chat %s: %s, retrying with default routing", model, e)
+                    cur.pop("provider", None)
+                    continue
+                if e.status == 400 and "reasoning" in str(e).lower() and idx < len(self._REASONING_FALLBACKS):
+                    mode = self._REASONING_FALLBACKS[idx]
+                    idx += 1
+                    if mode is None:
+                        cur.pop("reasoning", None)
+                    else:
+                        cur["reasoning"] = mode
+                    if isinstance(cur.get("max_tokens"), int) and cur["max_tokens"] < 800:
+                        cur["max_tokens"] = 800
+                    self._reasoning_modes[model] = mode
+                    logger.warning("chat %s rejected reasoning mode (%s), retrying with %s", model, e, mode)
+                    continue
                 raise
-            logger.warning("chat %s: %s, retrying with default routing", payload.get("model"), e)
-            retry = {k: v for k, v in payload.items() if k != "provider"}
-            return await self._post("/chat/completions", retry, CHAT_DEADLINE, client=client)
+        raise OpenRouterError(f"chat {model}: retries exhausted", 400)
 
     async def chat(
         self,
@@ -479,11 +508,17 @@ class OpenRouter:
 
         if finish == "length":
             if retry_on_truncation:
-                logger.info("reply truncated, retrying with max_tokens=%d", max_tokens * 2)
+                retry_model = self.fallback_model if used_fallback else model
+                next_max = (
+                    max(max_tokens * 2, 1600)
+                    if (self.routed or used_fallback) and retry_model in self._reasoning_modes
+                    else max_tokens * 2
+                )
+                logger.info("reply truncated, retrying with max_tokens=%d", next_max)
                 second = await self.chat(
-                    model=self.fallback_model if used_fallback else model,
+                    model=retry_model,
                     messages=messages, temperature=temperature,
-                    max_tokens=max_tokens * 2, tools=tools, retry_on_truncation=False,
+                    max_tokens=next_max, tools=tools, retry_on_truncation=False,
                 )
                 second.cost += cost
                 return second
