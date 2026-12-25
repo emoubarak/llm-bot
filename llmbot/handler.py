@@ -143,10 +143,13 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             logger.info("[%s] late by %d min: stored, not answered", rec.chat_id[:12], late // 60_000)
             return
         if self._addressed_to_bot(c, rec):
-            if self.pause.paused and self.pause.enabled:
+            if self.pause.paused and self.pause.enabled and not self.settings.fallback_enabled:
                 self._spawn(self._say_paused(c, rec))
             else:
-                self._spawn(self._converse(c, rec))
+                self._spawn(self._converse(
+                    c, rec,
+                    use_fallback=bool(self.pause.paused and self.pause.enabled and self.settings.fallback_enabled),
+                ))
 
     def _is_project_chat(self, c: DataMessageContext, rec: StoredMessage) -> bool:
         return not c.message.is_private() and bool(
@@ -666,7 +669,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         except Exception:
             logger.exception("loading notice failed")
 
-    async def _converse(self, c: DataMessageContext, rec: StoredMessage) -> None:
+    async def _converse(self, c: DataMessageContext, rec: StoredMessage, *, use_fallback: bool = False) -> None:
         """Natural-language mode: the agent reads the request and decides what to do. One request at a time
         per person: the next one is counted against the limit only once this one is. Of the requests a person
         sends in a chat while one of theirs is being answered, only the last waits; the ones it replaced are
@@ -686,19 +689,19 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
                     self._replaced[who].append(rec)
                     return
                 del self._waiting[who]
-                await self._answer(c, rec, order, replaced=self._replaced.pop(who, []))
+                await self._answer(c, rec, order, replaced=self._replaced.pop(who, []), use_fallback=use_fallback)
         finally:
             self._answering.discard(key)
             self._in_line.pop(key, None)
 
     async def _answer(self, c: DataMessageContext, rec: StoredMessage, order: int | None = None,
-                      replaced: list[StoredMessage] | None = None) -> None:
+                      replaced: list[StoredMessage] | None = None, *, use_fallback: bool = False) -> None:
         proj = self._is_project_chat(c, rec)
         slot = await self._reserve(c, rec, USAGE_CHAT)
         if slot is None:
             return
         ahead = sum(1 for o in self._in_line.values() if order is not None and o < order)
-        queued = self.settings.local_chat and ahead >= QUEUE_NOTICE_AHEAD
+        queued = self.settings.local_chat and not use_fallback and ahead >= QUEUE_NOTICE_AHEAD
         if queued:
             try:  # not stored: it is not an answer
                 await c.reply(SendMessage(text=message(self.settings, "msg_queued", project=proj, ahead=ahead)))
@@ -721,6 +724,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             # after a /clear the model must not see, or reach back to, what was said before
             context_start=self.store.context_start(rec.chat_id),
             owner=self._is_owner(c), private=c.message.is_private(),
+            use_fallback=use_fallback,
         )
         if req.owner and req.private:
             req.groups = self._owner_groups(c)
@@ -729,7 +733,8 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         except Exception as e:
             logger.debug("start_typing failed: %s", e)
         # a local model can take minutes to load or to get its turn: tell the group once, not after the deadline
-        notice = asyncio.create_task(self._loading_notice(c, proj)) if self.settings.local_chat and not queued else None
+        notice = (asyncio.create_task(self._loading_notice(c, proj))
+                  if self.settings.local_chat and not use_fallback and not queued else None)
         if notice is not None:
             req.on_model_reply = notice.cancel  # the model answered: it was not waiting any more
         try:

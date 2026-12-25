@@ -147,6 +147,7 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `BOT_NAME` | `Bot` | The bot's name; saying it in a message addresses the bot |
 | `BOT_ALIASES` | none | Other names that address the bot, comma-separated |
 | `CHAT_MODEL` | required | Chat model: a name your endpoint knows (a llama-swap selector works). `OPENROUTER_MODEL` is still read as the older name |
+| `OPENROUTER_FALLBACK`, `FALLBACK_MODEL` | `false`, empty | When `LOCAL_BASE_URL` is unavailable (GPU paused or server error/down) and `OPENROUTER_API_KEY` is set, fail over across all chats to this OpenRouter model (e.g. `meta/muse-ember-1.1`) instead of pausing |
 | `IMAGE_MODEL` | empty | Image model. Empty = image generation off |
 | `TRANSCRIBE_MODEL` | empty | Audio-input model for voice notes. Empty = transcription off (unless `TRANSCRIBE_BASE_URL` is set) |
 | `TRANSCRIBE_BASE_URL` | empty | Local speech-to-text server (OpenAI `/audio/transcriptions`, e.g. NeMo Parakeet): voice notes go there first, free and on your machine; `TRANSCRIBE_MODEL` is then only the fallback. Notes over 90 s go in pieces cut on pauses |

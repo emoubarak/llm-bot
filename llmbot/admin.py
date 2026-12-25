@@ -245,6 +245,7 @@ class AdminService:
             "provider": s.provider,
             "endpoint": _hide_credentials(s.local_base_url or s.chat_base_url) or "openrouter.ai",
             "chat_model": s.chat_model,
+            "fallback_model": s.fallback_model if s.fallback_enabled else "",
             "messages": n_messages, "chats": n_chats, "last_message_ts": last,
             "cost_24h": round(cost_day, 4), "cost_30d": round(cost_month, 4),
             "signal_service": s.signal_service, "phone_number": s.phone_number,
@@ -315,7 +316,8 @@ class AdminService:
         return {"changed": changed, "warnings": warnings}
 
     def _after_apply(self, old: Settings, new: Settings) -> None:
-        if (old.local_base_url, old.openrouter_api_key) != (new.local_base_url, new.openrouter_api_key):
+        if ((old.local_base_url, old.openrouter_api_key, old.openrouter_fallback, old.fallback_model)
+                != (new.local_base_url, new.openrouter_api_key, new.openrouter_fallback, new.fallback_model)):
             self.llm.reconfigure(**new.client_arguments())
         if (old.bot_name, old.bot_aliases, old.timezone) != (new.bot_name, new.bot_aliases, new.timezone):
             self.handler.refresh()

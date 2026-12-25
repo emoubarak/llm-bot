@@ -402,6 +402,8 @@ if (window.top !== window) {
 const DEF = {
   local_base_url: ["Local server address", "An OpenAI-compatible server: llama-swap, llama-server, Ollama or vLLM.", "http://127.0.0.1:8089/v1"],
   chat_model: ["Chat model", "The model that writes the replies. With a local server, the name that server knows.", "model name"],
+  openrouter_fallback: ["Fall back to OpenRouter when local is unavailable", "Answers all chats on OpenRouter with the fallback model below while the GPU is paused for another task or the local server fails to respond. Uses the OpenRouter key below."],
+  fallback_model: ["OpenRouter fallback model", "OpenRouter model ID used during fallback, e.g. meta/muse-ember-1.1.", "meta/muse-ember-1.1"],
   image_model: ["Image model", "Leave empty to turn image creation off. Made by the image engine: IMAGE_BASE_URL, or OpenRouter with its key.", "model name"],
   transcribe_base_url: ["Local voice note transcription server", "An OpenAI-compatible speech server (/audio/transcriptions), for example Parakeet. Free, nothing leaves your machine. Empty = the audio engine.", "http://127.0.0.1:8094/v1"],
   transcribe_model: ["Voice note transcription model", "A model that takes audio input, on the audio engine (AUDIO_BASE_URL, or OpenRouter). With a local transcription server it is only used if that server fails or hears nothing. Empty everywhere = voice notes are not transcribed.", "model name"],
@@ -420,7 +422,7 @@ const DEF = {
   context_messages: ["Messages read per request", "The latest group messages given to the bot. The more there are, the slower a small model gets."],
   max_output_tokens: ["Maximum reply length", "In tokens (about three quarters of a word). Doubled once if the reply is cut off."],
   describe_images: ["Describe received images", "The bot summarises each image so it can summarise conversations better. One extra request per image."],
-  gpu_pause: ["Pause while the GPU is busy", "When the GPU serves something other than a language model (face swap, render, a borrowed RTX), the bot stops calling the model and answers every message addressed to it with the pause message below. When the GPU is free again it says the back message, in the chats where it had paused."],
+  gpu_pause: ["Pause while the GPU is busy", "When the GPU serves something other than a language model (face swap, render, a borrowed RTX) and OpenRouter fallback is off, the bot stops calling the model and answers every message addressed to it with the pause message below. With OpenRouter fallback enabled in Provider, chats switch to OpenRouter instead of pausing."],
   gpu_busy_url: ["GPU status address", "Where the bot asks whether the GPU is busy (answers {\"busy\": true or false}). Empty = never paused.", "http://127.0.0.1:8435/api/gpu-busy"],
   announce_startup: ["Tell the owner at startup", "A private message at every restart, with the model in use."],
   attachment_retention_days: ["Keep attachments (days)", "Images and voice notes older than this are deleted at startup."],
@@ -622,7 +624,7 @@ function pageOverview() {
   if (S.restart_pending.length) out.push(h("div", { class: "banner warn" }, h("span", null, h("b", null, "A restart is needed "), "to apply: " + S.restart_pending.map(k => (DEF[k] || [k])[0].toLowerCase()).join(", ") + "."),
     h("button", { class: "btn sm", onclick: restart }, "Restart now")));
   out.push(h("div", { class: "cards3" },
-    statCard("Provider", st.provider === "local" ? "Local server" : st.provider === "custom" ? "Custom endpoint" : "OpenRouter", st.chat_model),
+    statCard("Provider", st.provider === "local" ? "Local server" : st.provider === "custom" ? "Custom endpoint" : "OpenRouter", st.chat_model + (st.fallback_model ? " · fallback: " + st.fallback_model : "")),
     statCard("Signal", sigPill, sig ? (sig.phone_number || "No number") : "", null),
     statCard("In the database", plural(st.messages, "message", "messages"), plural(st.chats, "conversation", "conversations") + " · last: " + ago(st.last_message_ts)),
     statCard("Bot cost", money(st.cost_24h), "over 24 h · " + money(st.cost_30d) + " over 30 days"),
@@ -658,6 +660,9 @@ function pageProvider() {
       h("div", { class: "help" }, S.fields.local_base_url.env_value ? "The .env file points to a local server (" + S.fields.local_base_url.env_value + "), set aside here." : ""), meta("local_base_url")) : null),
     textField("chat_model", { list: "dl-chat" }),
     h("datalist", { id: "dl-chat" }, (local ? localModels : models.chat).slice(0, 400).map(m => h("option", { value: m }))),
+    local ? boolField("openrouter_fallback") : null,
+    local ? textField("fallback_model", { list: "dl-fallback" }) : null,
+    local ? h("datalist", { id: "dl-fallback" }, models.chat.slice(0, 400).map(m => h("option", { value: m }))) : null,
     h("div", { class: "row" }, testBtn, msg)));
   cards.push(h("div", { class: "card stack" },
     h("div", null, h("h3", null, "Images and voice notes"), h("p", { class: "lead" }, "Images and voice notes go to IMAGE_BASE_URL and AUDIO_BASE_URL when set, otherwise to OpenRouter with this key. A local transcription server comes first for voice notes.")),

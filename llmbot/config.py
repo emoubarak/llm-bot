@@ -173,6 +173,9 @@ class Settings:
     embed_model: str = ""
     # Local models to use instead of CHAT_MODEL when one of them is already loaded and CHAT_MODEL is not (no swap)
     local_also_models: list[str] = field(default_factory=list)
+    # Optional OpenRouter fallback across all chats when local chat is unavailable (paused for GPU or server error/down)
+    openrouter_fallback: bool = False
+    fallback_model: str = ""
     embed_base_url: str = ""
     changelog_chats: list[str] = field(default_factory=list)
     # Deploy changelog: "Group: owner/repo, owner/repo (satire)" per line (llmbot/deploys.py), and the GitHub token
@@ -242,6 +245,11 @@ class Settings:
     def audio_endpoint(self) -> tuple[str, str] | None:
         return self._media(self.audio_base_url, self.audio_api_key)
 
+    @property
+    def fallback_enabled(self) -> bool:
+        """True when a local chat setup may fail over to OpenRouter."""
+        return bool(self.local_chat and self.openrouter_fallback and self.fallback_model and self.openrouter_api_key)
+
     def client_arguments(self) -> dict:
         """Keyword arguments of the model client (llmbot/openrouter.py)."""
         arguments = {"api_key": self.chat_key, "base_url": self.chat_url, "local": self.local_chat}
@@ -250,6 +258,8 @@ class Settings:
                                    ("audio", self.audio_base_url, self.audio_endpoint)):
             if endpoint and (own or self.provider == "custom"):
                 arguments[job] = endpoint
+        if self.fallback_enabled:
+            arguments["fallback_model"] = self.fallback_model
         return arguments
 
     @property
@@ -309,6 +319,8 @@ class Settings:
             changelog_repo=(e.get("CHANGELOG_REPO") or "").strip(),
             embed_model=(e.get("EMBED_MODEL") or "").strip(),
             local_also_models=_list(e.get("LOCAL_ALSO_MODELS")),
+            openrouter_fallback=_bool(e.get("OPENROUTER_FALLBACK"), cls.openrouter_fallback),
+            fallback_model=(e.get("FALLBACK_MODEL") or "").strip(),
             embed_base_url=(e.get("EMBED_BASE_URL") or "").strip(),
             changelog_chats=_list(e.get("CHANGELOG_CHATS")),
             deploy_feeds="\n".join(x.strip() for x in (e.get("DEPLOY_FEEDS") or "").split(";") if x.strip()),

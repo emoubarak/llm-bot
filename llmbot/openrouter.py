@@ -40,6 +40,7 @@ LOCAL_RETRY_PAUSE = 5.0
 BAND_ANSWER, BAND_BACKGROUND = 0, 1
 _order = itertools.count()
 turn_priority: ContextVar[tuple[int, int] | None] = ContextVar("turn_priority", default=None)
+chat_fallback: ContextVar[bool] = ContextVar("chat_fallback", default=False)
 
 
 def next_order() -> int:
@@ -100,6 +101,7 @@ class ChatResult:
     # Raw assistant message (to append to the conversation) and its tool calls
     message: dict = field(default_factory=dict)
     tool_calls: list[dict] = field(default_factory=list)
+    fallback: bool = False
 
 
 @dataclass
@@ -141,6 +143,8 @@ class OpenRouter:
         also_when_loaded: list[str] | None = None,
         image: tuple[str, str] | None = None,
         audio: tuple[str, str] | None = None,
+        fallback_model: str = "",
+        fallback_client: httpx.AsyncClient | None = None,
     ) -> None:
         self._timeout = timeout
         # Other local models the bot may use when one of them is already loaded and its own is not: another
@@ -153,11 +157,13 @@ class OpenRouter:
         # A local server serves one request at a time (and a model swap can take minutes): chat calls take
         # turns by priority (see Turns), and a call's deadline starts when its turn does, not while it waits.
         self._local_turn = Turns()
-        self._build(api_key, base_url, local, client, image, audio)
+        self._build(api_key, base_url, local, client, image, audio, fallback_model, fallback_client)
 
     def _build(self, api_key: str, base_url: str, local: bool, client: httpx.AsyncClient | None = None,
-               image: tuple[str, str] | None = None, audio: tuple[str, str] | None = None) -> None:
+               image: tuple[str, str] | None = None, audio: tuple[str, str] | None = None,
+               fallback_model: str = "", fallback_client: httpx.AsyncClient | None = None) -> None:
         self.local = local
+        self.fallback_model = (fallback_model or "").strip()
         # OpenRouter's own request fields (routing, cost, reasoning) go to OpenRouter only
         self.routed = not local and base_url.rstrip("/") == BASE_URL
         headers = {"X-Title": "signal-llm-bot"}
@@ -179,6 +185,12 @@ class OpenRouter:
                 self._media[job] = (self._media_http(url, key) if own else self._client, url.rstrip("/"))
         self._openrouter: httpx.AsyncClient | None = next(
             (c for c, url in self._media.values() if url == BASE_URL and c is not self._client), None)
+        self._fallback: httpx.AsyncClient | None = (
+            fallback_client if fallback_client is not None
+            else (self._openrouter or self._media_http(BASE_URL, api_key))
+            if (self.local and self.fallback_model and api_key)
+            else None
+        )
 
     def _media_http(self, url: str, key: str) -> httpx.AsyncClient:
         headers = {"X-Title": "signal-llm-bot"}
@@ -189,11 +201,12 @@ class OpenRouter:
         return httpx.AsyncClient(base_url=url, timeout=self._timeout, headers=headers)
 
     def reconfigure(self, api_key: str, *, base_url: str = BASE_URL, local: bool = False,
-                    image: tuple[str, str] | None = None, audio: tuple[str, str] | None = None) -> None:
+                    image: tuple[str, str] | None = None, audio: tuple[str, str] | None = None,
+                    fallback_model: str = "") -> None:
         """Switch provider or key while the bot runs (admin page). New requests use the new clients;
         the old ones are kept until close() so a request in flight is not cut."""
         self._retired.extend(self._clients())
-        self._build(api_key, base_url, local, None, image, audio)
+        self._build(api_key, base_url, local, None, image, audio, fallback_model)
         self._models = None
 
     def _media_client(self, job: str) -> tuple[httpx.AsyncClient, str]:
@@ -209,7 +222,9 @@ class OpenRouter:
         return self._client, str(self._client.base_url).rstrip("/")
 
     def _clients(self) -> list[httpx.AsyncClient]:
-        return list(dict.fromkeys([self._client, *(c for c, _ in self._media.values())]))
+        return list(dict.fromkeys(
+            c for c in [self._client, *(c for c, _ in self._media.values()), self._fallback] if c is not None
+        ))
 
     async def close(self) -> None:
         for client in dict.fromkeys([*self._clients(), *self._retired]):
@@ -266,7 +281,7 @@ class OpenRouter:
         `/running`): then nothing would be swapped anyway. A llama-swap selector
         (`local-model`, `qwen3.8-flash-next-ablit`) counts as loaded when one of its targets is (read
         from llama-swap's /v1/models), or when one name starts the other (`qwen3.6-35b-ablit-rtx`)."""
-        if not self.local:
+        if not self.local or (self.fallback_model and model == self.fallback_model):
             return True
         root = str(self._client.base_url).rstrip("/").removesuffix("/v1")
         try:
@@ -324,7 +339,7 @@ class OpenRouter:
     async def model_supports_vision(self, model: str) -> bool:
         """Whether `model` (or the target of a local llama-swap selector) accepts image inputs.
         True when unknown, False only when the server explicitly reports input_modalities without 'image'."""
-        if not self.local:
+        if not self.local or (self.fallback_model and model == self.fallback_model):
             return True
         root = str(self._client.base_url).rstrip("/").removesuffix("/v1")
         try:
@@ -356,6 +371,42 @@ class OpenRouter:
                 saw_modalities = True
         return not saw_modalities
 
+    @staticmethod
+    def _build_payload(*, model: str, messages: list[dict], temperature: float, max_tokens: int,
+                       tools: list[dict] | None, routed: bool, local: bool) -> dict:
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if routed:
+            payload["usage"] = {"include": True}
+            # cheapest provider that supports the request (tools, images); open models vary up to 10x
+            payload["provider"] = {"sort": "price"}
+            # a chat bot's replies gain little from reasoning and it makes them 2-3x slower
+            payload["reasoning"] = {"enabled": False}
+        elif local:
+            # same reason, for a local Qwen-style template (llama.cpp, vLLM): 7-14 s down to 2-4 s per answer
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
+        if tools:
+            payload["tools"] = tools
+        return payload
+
+    @staticmethod
+    def _is_unavailable_error(err: OpenRouterError) -> bool:
+        return err.status is None or err.status == "timeout" or (isinstance(err.status, int) and err.status >= 500)
+
+    async def _post_openrouter(self, client: httpx.AsyncClient, payload: dict) -> dict:
+        try:
+            return await self._post("/chat/completions", payload, CHAT_DEADLINE, client=client)
+        except OpenRouterError as e:
+            if e.status != "timeout" or "provider" not in payload:
+                raise
+            logger.warning("chat %s: %s, retrying with default routing", payload.get("model"), e)
+            retry = {k: v for k, v in payload.items() if k != "provider"}
+            return await self._post("/chat/completions", retry, CHAT_DEADLINE, client=client)
+
     async def chat(
         self,
         *,
@@ -369,40 +420,48 @@ class OpenRouter:
         """Chat completion, optionally with tools (OpenAI format). A reply cut by
         `max_tokens` is retried once with a doubled budget; if still cut,
         `truncated` is set so the caller can say so."""
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
-        if self.routed:
-            payload["usage"] = {"include": True}
-            # cheapest provider that supports the request (tools, images); open models vary up to 10x
-            payload["provider"] = {"sort": "price"}
-            # a chat bot's replies gain little from reasoning and it makes them 2-3x slower
-            payload["reasoning"] = {"enabled": False}
-        elif self.local:
-            # same reason, for a local Qwen-style template (llama.cpp, vLLM): 7-14 s down to 2-4 s per answer
-            payload["chat_template_kwargs"] = {"enable_thinking": False}
-        if tools:
-            payload["tools"] = tools
-        if self.local and self.also_when_loaded:
-            payload["model"] = await self.loaded_choice(model)
-        deadline = LOCAL_CHAT_DEADLINE if self.local else CHAT_DEADLINE
-        try:
-            if self.local:
-                async with self._local_turn:
-                    body = await self._post_local(payload, deadline)
-            else:
-                body = await self._post("/chat/completions", payload, deadline)
-        except OpenRouterError as e:
-            # the cheapest provider hangs: let OpenRouter route to any other one.
-            # A local server has only itself to fall back to.
-            if e.status != "timeout" or not self.routed:
-                raise
-            logger.warning("chat %s: %s, retrying with default routing", model, e)
-            del payload["provider"]
-            body = await self._post("/chat/completions", payload, CHAT_DEADLINE)
+        used_fallback = False
+        active_model = model
+        direct_fallback = bool(
+            self.local and self._fallback and self.fallback_model and model == self.fallback_model
+        )
+        if direct_fallback:
+            used_fallback = True
+            active_model = self.fallback_model
+            fb_payload = self._build_payload(
+                model=active_model, messages=messages, temperature=temperature,
+                max_tokens=max_tokens, tools=tools, routed=True, local=False,
+            )
+            body = await self._post_openrouter(self._fallback, fb_payload)
+        else:
+            if self.local and self.also_when_loaded:
+                active_model = await self.loaded_choice(model)
+            payload = self._build_payload(
+                model=active_model, messages=messages, temperature=temperature,
+                max_tokens=max_tokens, tools=tools, routed=self.routed, local=self.local,
+            )
+            try:
+                if self.local:
+                    async with self._local_turn:
+                        body = await self._post_local(payload, LOCAL_CHAT_DEADLINE)
+                elif self.routed:
+                    body = await self._post_openrouter(self._client, payload)
+                else:
+                    body = await self._post("/chat/completions", payload, CHAT_DEADLINE)
+            except OpenRouterError as e:
+                if (self.local and self._fallback and self.fallback_model
+                        and chat_fallback.get() and self._is_unavailable_error(e)):
+                    logger.warning("local model %s unavailable (%s): falling back to OpenRouter %s",
+                                   active_model, e, self.fallback_model)
+                    used_fallback = True
+                    active_model = self.fallback_model
+                    fb_payload = self._build_payload(
+                        model=active_model, messages=messages, temperature=temperature,
+                        max_tokens=max_tokens, tools=tools, routed=True, local=False,
+                    )
+                    body = await self._post_openrouter(self._fallback, fb_payload)
+                else:
+                    raise
         choice = (body.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         content = message.get("content")
@@ -411,16 +470,19 @@ class OpenRouter:
         text = (content or "").strip()
         finish = choice.get("finish_reason")
         cost = float((body.get("usage") or {}).get("cost") or 0.0)
-        result = ChatResult(text=text, finish_reason=finish, model=body.get("model", model), cost=cost,
-                            message=message, tool_calls=list(message.get("tool_calls") or []))
+        result = ChatResult(text=text, finish_reason=finish, model=body.get("model", active_model), cost=cost,
+                            message=message, tool_calls=list(message.get("tool_calls") or []),
+                            fallback=used_fallback)
         logger.info("chat %s (%s) finish=%s cost=$%.5f", result.model,
-                    body.get("provider") or ("local" if self.local else "?"), finish, cost)
+                    body.get("provider") or ("openrouter-fallback" if used_fallback else "local" if self.local else "?"),
+                    finish, cost)
 
         if finish == "length":
             if retry_on_truncation:
                 logger.info("reply truncated, retrying with max_tokens=%d", max_tokens * 2)
                 second = await self.chat(
-                    model=model, messages=messages, temperature=temperature,
+                    model=self.fallback_model if used_fallback else model,
+                    messages=messages, temperature=temperature,
                     max_tokens=max_tokens * 2, tools=tools, retry_on_truncation=False,
                 )
                 second.cost += cost

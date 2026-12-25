@@ -41,6 +41,8 @@ FIELDS: dict[str, Field] = {f.key: f for f in [
     # provider
     Field("local_base_url", "url"),
     Field("chat_model", "text", allow_empty=False),
+    Field("openrouter_fallback", "bool"),
+    Field("fallback_model", "text"),
     Field("image_model", "text"),
     Field("transcribe_model", "text"),
     Field("transcribe_base_url", "url"),
@@ -184,7 +186,13 @@ def check(effective: Settings) -> list[str]:
     Raises ConfigError for the former."""
     if not effective.chat_url:
         raise ConfigError("At least one provider is needed: a local server address, CHAT_BASE_URL or an OpenRouter key.")
+    if effective.openrouter_fallback and not effective.fallback_model:
+        raise ConfigError("Enter a fallback model (for example meta/muse-ember-1.1) before turning OpenRouter fallback on.")
     warnings = []
+    if effective.openrouter_fallback and not effective.openrouter_api_key:
+        warnings.append("Without an OpenRouter key, fallback to OpenRouter cannot run.")
+    if effective.openrouter_fallback and not effective.local_chat:
+        warnings.append("OpenRouter fallback only applies when Local server is in use.")
     if effective.image_model and not effective.image_endpoint:
         warnings.append("Without an OpenRouter key or IMAGE_BASE_URL, images cannot be created.")
     if effective.transcribe_model and not effective.transcribe_base_url and not effective.audio_endpoint:

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from llmbot import checks, deploys, faces, github_tools, meaning, prompts, reminders, runtime_config, stats, webtools
+from llmbot import checks, deploys, faces, github_tools, meaning, openrouter, prompts, reminders, runtime_config, stats, webtools
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.context import fmt_time, format_message
@@ -539,6 +539,7 @@ class AgentRequest:
     private: bool = False    # a private chat, not a group
     groups: dict[str, str] = field(default_factory=dict)  # the owner's groups the bot is in: name -> chat id
     deploy_repos: list[str] = field(default_factory=list)  # the repositories this chat follows (deploy feeds)
+    use_fallback: bool = False  # route straight to OpenRouter fallback (e.g. while local GPU is paused)
 
 
 class Agent:
@@ -1859,8 +1860,10 @@ class Agent:
             if sentence_limit and isinstance(messages[-1].get("content"), list):
                 messages[-1]["content"][0]["text"] += (f"\n\n(This chat asked for replies of at most "
                                                        f"{sentence_limit} sentences: keep to it.)")
-        await self._load_images(messages, chat_model=chat_model)
-        result = AgentResult(text="", chat_model=chat_model)
+        active_fallback = bool(req.use_fallback and getattr(self.settings, "fallback_enabled", False))
+        turn_model = self.settings.fallback_model if active_fallback else chat_model
+        await self._load_images(messages, chat_model=turn_model)
+        result = AgentResult(text="", chat_model=turn_model)
         tools = tools_for(self.settings, req)
         offered: list[dict] | None = tools
         recent = [m.text for m in (req.window + req.thread)[-8:] if not self._own(m) and m.text.strip()]
@@ -1872,107 +1875,115 @@ class Agent:
         draft = ""       # a too long answer sent back for a shorter version
 
         max_rounds = 7 if req.deploy_repos else MAX_ROUNDS
-        for round_no in range(max_rounds):
-            now_cls = class_after_tools(cls, used)
-            # no retry on the last round: the loop would end on it and its answer go out unchecked
-            can_retry = not retried and round_no < max_rounds - 1
-            reply = await self._chat(model=chat_model, messages=messages, temperature=0.7,
-                                        max_tokens=min(self.settings.max_output_tokens, TOKEN_CAPS[now_cls]),
-                                        tools=offered)
-            result.chat_cost += reply.cost
-            result.chat_model = reply.model
-            if req.on_model_reply is not None:
-                req.on_model_reply()
-            if offered is not None and not reply.tool_calls and "<tool_call>" in (reply.text or ""):
-                # written as text, not recognised by the server: run it anyway. Not when no tools were
-                # offered (a shorter rewrite): nothing may run twice, a paid image least of all
-                reply.tool_calls = tool_calls_in_text(reply.text)
-                if reply.tool_calls:
-                    logger.warning("tool call written as text, parsed: %s",
-                                   ", ".join(c["function"]["name"] for c in reply.tool_calls))
-                    reply.message = {"role": "assistant", "content": strip_tool_markup(reply.text) or None,
-                                     "tool_calls": reply.tool_calls}
-            if not reply.tool_calls:
-                budget = BUDGETS[now_cls]
-                problem = answer_problem(reply.text, self.settings.bot_name, recent, names) if can_retry else None
-                if problem:
-                    # the bad output is not kept in the conversation: the model would copy it again
-                    retried = True
-                    logger.warning("answer rejected (%s), asking again: %s", problem, reply.text[:120])
-                    messages.append({"role": "user", "content": RETRY_NOTE.format(why=_WHY[problem])})
-                    continue
-                fault = (self._reply_fault(strip_tool_markup(reply.text), req, asked, has_images=bool(result.images))
-                         if can_retry and asked is not None and self.store and reply.text.strip()
-                         and reply.text.strip() != SILENCE else None)
-                replying_to_image = bool((req.quoted and req.quoted.images())
-                                         or any(m.images() for m in req.thread[:-1]))
-                wants_image = asked is not None and (
-                    _IMAGE_ASK.search(stats._fold(asked.text))
-                    or (replying_to_image and _IMAGE_REWORK.search(stats._fold(asked.text))
-                        and _IMAGE_PROMISE.search(stats._fold(reply.text)))
-                )
-                if (not fault and not image_nudged and round_no < max_rounds - 1 and wants_image
-                        and self.settings.images_enabled
-                        and not result.images and not result.ask_who and not used & {"generate_image", "make_meme"}):
-                    # "génère un meme de …" answered "on vient de générer un truc" with nothing made (2026-12-04)
-                    fault = "you were asked for an image or a meme and made none: call generate_image now"
-                    image_nudged = True
-                if fault:
-                    retried = True
-                    logger.warning("answer sent back (%s): %s", fault[:80], reply.text[:120])
-                    messages.append({"role": "assistant", "content": reply.text})
-                    messages.append({"role": "user", "content": FIX_NOTE.format(why=fault)})
-                    continue
-                words = word_count(strip_tool_markup(reply.text))
-                if can_retry and words > budget * OVER:
-                    # kept, to be rewritten shorter; no tools on that call, so nothing runs twice
-                    retried = True
-                    offered = None
-                    draft = reply.text
-                    logger.info("answer of %d words for a budget of %d (%s), asking for a shorter one",
-                                words, budget, now_cls)
-                    messages.append({"role": "assistant", "content": reply.text})
-                    messages.append({"role": "user", "content": SHORTEN_NOTE.format(words=words, budget=budget)})
-                    continue
-                result.text = self._fit(reply, budget, draft)
-                break
-            messages.append(reply.message)
-            for call in reply.tool_calls:
-                fn = call.get("function") or {}
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                if not isinstance(args, dict):  # a small model may send a list or a bare value
-                    args = {}
-                logger.info("tool %s %s", fn.get("name"), json.dumps(args, ensure_ascii=False)[:200])
-                used.add(str(fn.get("name")))
-                try:
-                    output = await self._run_tool(str(fn.get("name")), args, req, images, result, used)
-                except (ValueError, TypeError, KeyError) as e:
-                    if fn.get("name") == "generate_image":  # paid: an error after the call must not invite a retry
-                        raise
-                    # int("all"), float("24h")…: the model gets the error and can call again
-                    logger.warning("tool %s failed on its arguments: %s", fn.get("name"), e)
-                    output = f"Invalid arguments ({type(e).__name__}: {e}). Check the parameter types and call again."
+        fb_token = openrouter.chat_fallback.set(bool(getattr(self.settings, "fallback_enabled", False)))
+        try:
+            for round_no in range(max_rounds):
+                now_cls = class_after_tools(cls, used)
+                # no retry on the last round: the loop would end on it and its answer go out unchecked
+                can_retry = not retried and round_no < max_rounds - 1
+                reply = await self._chat(model=turn_model, messages=messages, temperature=0.7,
+                                         max_tokens=min(self.settings.max_output_tokens, TOKEN_CAPS[now_cls]),
+                                         tools=offered)
+                if getattr(reply, "fallback", False) and not active_fallback:
+                    active_fallback = True
+                    turn_model = self.settings.fallback_model
+                result.chat_cost += reply.cost
+                result.chat_model = reply.model
+                if req.on_model_reply is not None:
+                    req.on_model_reply()
+                if offered is not None and not reply.tool_calls and "<tool_call>" in (reply.text or ""):
+                    # written as text, not recognised by the server: run it anyway. Not when no tools were
+                    # offered (a shorter rewrite): nothing may run twice, a paid image least of all
+                    reply.tool_calls = tool_calls_in_text(reply.text)
+                    if reply.tool_calls:
+                        logger.warning("tool call written as text, parsed: %s",
+                                       ", ".join(c["function"]["name"] for c in reply.tool_calls))
+                        reply.message = {"role": "assistant", "content": strip_tool_markup(reply.text) or None,
+                                         "tool_calls": reply.tool_calls}
+                if not reply.tool_calls:
+                    budget = BUDGETS[now_cls]
+                    problem = answer_problem(reply.text, self.settings.bot_name, recent, names) if can_retry else None
+                    if problem:
+                        # the bad output is not kept in the conversation: the model would copy it again
+                        retried = True
+                        logger.warning("answer rejected (%s), asking again: %s", problem, reply.text[:120])
+                        messages.append({"role": "user", "content": RETRY_NOTE.format(why=_WHY[problem])})
+                        continue
+                    fault = (self._reply_fault(strip_tool_markup(reply.text), req, asked, has_images=bool(result.images))
+                             if can_retry and asked is not None and self.store and reply.text.strip()
+                             and reply.text.strip() != SILENCE else None)
+                    replying_to_image = bool((req.quoted and req.quoted.images())
+                                             or any(m.images() for m in req.thread[:-1]))
+                    wants_image = asked is not None and (
+                        _IMAGE_ASK.search(stats._fold(asked.text))
+                        or (replying_to_image and _IMAGE_REWORK.search(stats._fold(asked.text))
+                            and _IMAGE_PROMISE.search(stats._fold(reply.text)))
+                    )
+                    if (not fault and not image_nudged and round_no < max_rounds - 1 and wants_image
+                            and self.settings.images_enabled
+                            and not result.images and not result.ask_who and not used & {"generate_image", "make_meme"}):
+                        # "génère un meme de …" answered "on vient de générer un truc" with nothing made (2026-12-04)
+                        fault = "you were asked for an image or a meme and made none: call generate_image now"
+                        image_nudged = True
+                    if fault:
+                        retried = True
+                        logger.warning("answer sent back (%s): %s", fault[:80], reply.text[:120])
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": FIX_NOTE.format(why=fault)})
+                        continue
+                    words = word_count(strip_tool_markup(reply.text))
+                    if can_retry and words > budget * OVER:
+                        # kept, to be rewritten shorter; no tools on that call, so nothing runs twice
+                        retried = True
+                        offered = None
+                        draft = reply.text
+                        logger.info("answer of %d words for a budget of %d (%s), asking for a shorter one",
+                                    words, budget, now_cls)
+                        messages.append({"role": "assistant", "content": reply.text})
+                        messages.append({"role": "user", "content": SHORTEN_NOTE.format(words=words, budget=budget)})
+                        continue
+                    result.text = self._fit(reply, budget, draft)
+                    break
+                messages.append(reply.message)
+                for call in reply.tool_calls:
+                    fn = call.get("function") or {}
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except json.JSONDecodeError:
+                        args = {}
+                    if not isinstance(args, dict):  # a small model may send a list or a bare value
+                        args = {}
+                    logger.info("tool %s %s", fn.get("name"), json.dumps(args, ensure_ascii=False)[:200])
+                    used.add(str(fn.get("name")))
+                    try:
+                        output = await self._run_tool(str(fn.get("name")), args, req, images, result, used)
+                    except (ValueError, TypeError, KeyError) as e:
+                        if fn.get("name") == "generate_image":  # paid: an error after the call must not invite a retry
+                            raise
+                        # int("all"), float("24h")…: the model gets the error and can call again
+                        logger.warning("tool %s failed on its arguments: %s", fn.get("name"), e)
+                        output = f"Invalid arguments ({type(e).__name__}: {e}). Check the parameter types and call again."
 
-                messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": output})
-            # a summary or a lookup raised the allowed length: the model was told less, say so now
-            raised = class_after_tools(cls, used)
-            if raised != announced and messages[-1]["role"] == "tool":
-                announced = raised
-                messages[-1]["content"] += f"\n\n(Your reply: at most {BUDGETS[raised]} words.)"
-        else:
-            # ran out of rounds while still calling tools: ask for the final answer without tools.
-            # Without being told, the model writes one more tool call as text, and the server,
-            # given no tools, lets it through as the answer.
-            messages.append({"role": "user", "content": "No tool calls are left. Answer now, in plain text, "
-                             "with what you already have."})
-            now_cls = class_after_tools(cls, used)
-            reply = await self._chat(model=chat_model, messages=messages, temperature=0.7,
-                                        max_tokens=min(self.settings.max_output_tokens, TOKEN_CAPS[now_cls]))
-            result.chat_cost += reply.cost
-            result.text = self._fit(reply, BUDGETS[now_cls], draft)
+                    messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": output})
+                # a summary or a lookup raised the allowed length: the model was told less, say so now
+                raised = class_after_tools(cls, used)
+                if raised != announced and messages[-1]["role"] == "tool":
+                    announced = raised
+                    messages[-1]["content"] += f"\n\n(Your reply: at most {BUDGETS[raised]} words.)"
+            else:
+                # ran out of rounds while still calling tools: ask for the final answer without tools.
+                # Without being told, the model writes one more tool call as text, and the server,
+                # given no tools, lets it through as the answer.
+                messages.append({"role": "user", "content": "No tool calls are left. Answer now, in plain text, "
+                                 "with what you already have."})
+                now_cls = class_after_tools(cls, used)
+                reply = await self._chat(model=turn_model, messages=messages, temperature=0.7,
+                                         max_tokens=min(self.settings.max_output_tokens, TOKEN_CAPS[now_cls]))
+                result.chat_cost += reply.cost
+                result.chat_model = reply.model
+                result.text = self._fit(reply, BUDGETS[now_cls], draft)
+        finally:
+            openrouter.chat_fallback.reset(fb_token)
 
         if result.ask_who and not result.images:
             # the model wrote "le délire est servi" over a refused image (2026-12-04): the question, in code
