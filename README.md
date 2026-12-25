@@ -1,12 +1,53 @@
 # LLM Bot
 
-An LLM bot for people who run their own Signal groups: call it by name and it summarizes the chat, explains a message, transcribes voice notes, makes or edits images, searches the web and sets reminders. It also posts deploy notes in WhatsApp chats.
+<p align="center"><img src="docs/banner.svg" alt="LLM Bot: call it by name in your Signal group, no commands to learn" width="100%"></p>
 
 [![tests](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml)
 
-There are no commands to learn. The model reads the conversation, decides what to do and calls its tools.
+**Give your Signal group an assistant you call by name, running on the model you choose, local or hosted.**
 
-It runs on any OpenAI-compatible endpoint: a model on your own machine (llama-swap, llama-server, vLLM, Ollama) or a hosted one. Chat, images and voice notes each have their own engine. No vendor and no model is chosen for you.
+- Catches you up: summarizes the chat, explains a message, transcribes voice notes, searches the whole history.
+- Does things: makes or edits images, searches the web, sets reminders, files GitHub issues in project groups.
+- Any OpenAI-compatible endpoint; chat, images and voice notes each have their own, and none is chosen for you.
+
+For people who run their own Signal groups. It also posts deploy notes in WhatsApp chats. There are no commands to
+learn: the model reads the conversation, decides what to do and calls its tools.
+
+## Install
+
+You need [uv](https://docs.astral.sh/uv/), Python 3.11+, ffmpeg (voice notes and image conversion), Docker or Podman, a phone number for the bot and a model endpoint.
+
+1. Get the code:
+
+   ```bash
+   git clone https://github.com/emoubarak/llm-bot.git
+   cd llm-bot
+   ```
+
+2. Run [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (0.101 or newer) in json-rpc mode and link the bot's number:
+
+   ```bash
+   docker run -d --name signal-rest -p 127.0.0.1:8080:8080 \
+     -v signal-data:/home/.local/share/signal-cli \
+     -e MODE=json-rpc bbernhard/signal-cli-rest-api:latest
+   ```
+
+   Open http://127.0.0.1:8080/v1/qrcodelink?device_name=bot and scan the QR code from the Signal app signed in with the bot's number.
+
+3. Configure, check and run:
+
+   ```bash
+   ./llm-bot install   # writes ~/.config/llm-bot/bot.env if absent
+   $EDITOR ~/.config/llm-bot/bot.env
+   ./llm-bot doctor
+   ./llm-bot serve     # or the containers of deploy/local, or compose.yaml with a .env file
+   ```
+
+   With `LOCAL_BASE_URL` and `CHAT_MODEL` set, `doctor` prints (it checks that they are set, not that the server answers):
+
+   <img src="docs/doctor.svg" alt="llm-bot doctor: every check ok" width="80%">
+
+4. Add the bot to a group and call it by name.
 
 ## What it does
 
@@ -46,38 +87,6 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 Voice notes are transcribed when they arrive, so "summarize" covers them like any other message. If the name only comes up in passing ("Jarvis crashed yesterday"), the bot stays quiet.
 
 Personas: copy `prompts_custom.example.py` to `prompts_custom.py`. Every uppercase string is a style the bot can be asked to adopt by name.
-
-## Install
-
-You need [uv](https://docs.astral.sh/uv/), Python 3.11+, ffmpeg (voice notes and image conversion), Docker or Podman, a phone number for the bot and a model endpoint.
-
-1. Get the code:
-
-   ```bash
-   git clone https://github.com/emoubarak/llm-bot.git
-   cd llm-bot
-   ```
-
-2. Run [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (0.101 or newer) in json-rpc mode and link the bot's number:
-
-   ```bash
-   docker run -d --name signal-rest -p 127.0.0.1:8080:8080 \
-     -v signal-data:/home/.local/share/signal-cli \
-     -e MODE=json-rpc bbernhard/signal-cli-rest-api:latest
-   ```
-
-   Open http://127.0.0.1:8080/v1/qrcodelink?device_name=bot and scan the QR code from the Signal app signed in with the bot's number.
-
-3. Configure, check and run:
-
-   ```bash
-   ./llm-bot install   # writes ~/.config/llm-bot/bot.env if absent
-   $EDITOR ~/.config/llm-bot/bot.env
-   ./llm-bot doctor
-   ./llm-bot serve     # or the containers of deploy/local, or compose.yaml with a .env file
-   ```
-
-4. Add the bot to a group and call it by name.
 
 ## Use
 
@@ -278,7 +287,7 @@ tests/                  pytest, with signal-cli-rest-api and OpenRouter stubbed
 ## Tests
 
 ```bash
-uv run pytest
+uv sync && uv run pytest -q
 ```
 
 signal-cli-rest-api, OpenRouter and the GitHub API are stubbed, so no account, key or network is needed. The deploy script has its own tests against throwaway git repositories and fake `podman` and `systemctl`. GitHub Actions runs the suite on every push.
@@ -297,16 +306,6 @@ signal-cli-rest-api, OpenRouter and the GitHub API are stubbed, so no account, k
 - Web search goes through the unofficial `ddgs` package and can be rate limited.
 - API keys saved from the admin page are stored unencrypted in the SQLite database. The page speaks plain HTTP.
 - With signal-cli-rest-api in its default receive mode, messages sent while the bot is offline are lost.
-
-## License
-
-MIT, see [LICENSE](LICENSE).
-
-## Tests
-
-```sh
-uv sync && uv run pytest -q
-```
 
 ## License
 
