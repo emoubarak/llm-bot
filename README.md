@@ -1,6 +1,6 @@
 # LLM Bot
 
-<p align="center"><img src="docs/banner.svg" alt="LLM Bot: call it by name in your Signal group, no commands to learn" width="100%"></p>
+<p align="center"><img src="docs/banner.svg" alt="LLM Bot: call it by name in your Signal group, no commands to learn" width="640"></p>
 
 [![tests](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml)
 
@@ -45,7 +45,15 @@ You need [uv](https://docs.astral.sh/uv/), Python 3.11+, ffmpeg (voice notes and
 
    With `LOCAL_BASE_URL` and `CHAT_MODEL` set, `doctor` prints (it checks that they are set, not that the server answers):
 
-   <img src="docs/doctor.svg" alt="llm-bot doctor: every check ok" width="80%">
+   ```text
+   $ ./llm-bot doctor
+   [ok] python: 3.14
+   [ok] config: ~/.config/llm-bot/bot.env
+   [ok] signal: set
+   [ok] chat engine: set
+   [ok] chat model: set
+   [ok] uv: found
+   ```
 
 4. Add the bot to a group and call it by name.
 
