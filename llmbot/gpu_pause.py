@@ -70,7 +70,9 @@ class GpuPause(ReadyHandler):
             return
         logger.info("GPU free again: bot back, telling %d chat(s)", len(self.told))
         for chat_id, is_proj in sorted(self.told.items()):
-            proj = is_proj or (self.store is not None and bool(deploys.repos_for_chat(self.store, self.settings, chat_id)))
+            proj = is_proj or (
+                self.store is not None and bool(deploys.repos_for_chat(self.store, self.settings, chat_id))
+            )
             text = message(self.settings, "msg_gpu_back", project=proj)
             try:
                 await bot.messages.send(SendMessage(text=text), chat_id)

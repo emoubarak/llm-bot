@@ -1,7 +1,7 @@
 """Pause while the GPU serves something other than a model."""
 import httpx
 
-from llmbot.gpu_pause import CONFIRM_READS, GpuPause
+from llmbot.gpu_pause import CONFIRM_READS
 from llmbot.runtime_config import FIELDS
 
 from tests.conftest import LEA, PAUL, Harness, group_message
