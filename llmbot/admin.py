@@ -534,7 +534,7 @@ class AdminService:
     def signal_qr(self) -> bytes | None:
         s = self.live.snapshot
         try:
-            r = httpx.get(f"http://{s.signal_service}/v1/qrcodelink", params={"device_name": s.bot_name or "signal-bot"}, timeout=10)
+            r = httpx.get(f"http://{s.signal_service}/v1/qrcodelink", params={"device_name": s.bot_name or "llm-bot"}, timeout=10)
             return r.content if r.is_success and r.headers.get("content-type", "").startswith("image/") else None
         except httpx.HTTPError:
             return None
@@ -567,7 +567,7 @@ def auth_off() -> bool:
 
 class _Handler(BaseHTTPRequestHandler):
     admin: AdminService
-    server_version = "signal-bot-admin"
+    server_version = "llm-bot-admin"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args) -> None:  # the default logger prints every request line; keep the log quiet

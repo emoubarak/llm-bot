@@ -35,7 +35,7 @@ def service(tmp_path, text="Mop v26.11.19 hotfix #19 : je parlais à Victor, mai
     store.add(StoredMessage(GROUP, int(time.time() * 1000) - 5000, "+bot", "Mop", KIND_BOT, "salut"))
     store.add(StoredMessage("00000000-1111-4222-8333-444444444444", int(time.time() * 1000) - 4000, "+bot", "Mop", KIND_BOT, "privé"))
     s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", bot_name="Mop",
-                 changelog_repo="o/signal-bot")
+                 changelog_repo="o/llm-bot")
     return ChangelogService(store, s, LLM(text))
 
 

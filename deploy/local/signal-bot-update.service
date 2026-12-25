@@ -1,7 +1,0 @@
-[Unit]
-Description=Updates the Signal bot from origin/main
-
-[Service]
-Type=oneshot
-ExecStart=%h/.local/share/signal-bot/src/deploy/local/update.sh
-TimeoutStartSec=1200

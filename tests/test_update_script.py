@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "deploy" / "local" / "update.sh"
-UNIT = "deploy/local/signal-bot.container"
+UNIT = "deploy/local/llm-bot.container"
 REST = "deploy/local/signal-rest.container"
 pytestmark = pytest.mark.skipif(not shutil.which("flock"), reason="flock missing")
 
@@ -18,13 +18,13 @@ unit="${@: -1}"
 echo "systemctl $2${3:+ $unit}" >> "$HOME/calls"
 case "$2 $unit" in
   daemon-reload*)
-    cp "$HOME/.config/containers/systemd/signal-bot.container" "$HOME/loaded"
+    cp "$HOME/.config/containers/systemd/llm-bot.container" "$HOME/loaded"
     cp "$HOME/.config/containers/systemd/signal-rest.container" "$HOME/rest-loaded" ;;
   "restart signal-rest.service") cp "$HOME/rest-loaded" "$HOME/rest-running" ;;
   "is-active signal-rest.service") echo active ;;
   restart*)
     f=$(sed -n 's/^EnvironmentFile=//p' "$HOME/loaded" | sed "s|%h|$HOME|")
-    if [ -r "$f" ] && ! [ -e "$SIGNAL_BOT_SRC/broken" ]; then echo active; else echo failed; fi > "$HOME/state" ;;
+    if [ -r "$f" ] && ! [ -e "$LLM_BOT_SRC/broken" ]; then echo active; else echo failed; fi > "$HOME/state" ;;
   is-active*) cat "$HOME/state" ;;
   "show signal-rest.service") grep -q "^Image=loop" "$HOME/rest-running" && echo 7 || echo 0 ;;
   show*) echo 0 ;;
@@ -51,15 +51,15 @@ class Deployment:
                            "journalctl": "#!/bin/bash\necho unit-journal\n"}.items():
             (bin_ / name).write_text(body)
             (bin_ / name).chmod(0o755)
-        self.env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(self.home), "SIGNAL_BOT_SRC": str(self.src),
-                    "SIGNAL_BOT_LOCK": str(tmp / "lock"), "SIGNAL_BOT_WAIT": "0", "SIGNAL_REST_STEP": "0", "GIT_CONFIG_NOSYSTEM": "1",
+        self.env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(self.home), "LLM_BOT_SRC": str(self.src),
+                    "LLM_BOT_LOCK": str(tmp / "lock"), "LLM_BOT_WAIT": "0", "SIGNAL_REST_STEP": "0", "GIT_CONFIG_NOSYSTEM": "1",
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                     "GIT_COMMITTER_EMAIL": "t@t"}
         self.git("init", "-q", "-b", "main")
         (self.home / "old.env").write_text("A=1")
         self.first = self.commit("old.env")
         self.git("clone", "-q", str(self.work), str(self.src))
-        self.installed = self.home / ".config/containers/systemd/signal-bot.container"
+        self.installed = self.home / ".config/containers/systemd/llm-bot.container"
         self.installed.symlink_to(self.src / UNIT)
         shutil.copy(self.installed, self.home / "loaded")
         rest = self.installed.with_name("signal-rest.container")
@@ -111,7 +111,7 @@ def test_normal_deploy_loads_the_new_unit(dep):
     assert code == 0 and out.strip().endswith("ok")
     assert dep.head == new and dep.state == "active"
     assert "new.env" in (dep.home / "loaded").read_text()
-    assert calls.index("systemctl daemon-reload") < calls.index("systemctl restart signal-bot.service")
+    assert calls.index("systemctl daemon-reload") < calls.index("systemctl restart llm-bot.service")
 
 
 def test_missing_settings_file_leaves_the_bot_alone_then_deploys_once_moved(dep):
@@ -120,7 +120,7 @@ def test_missing_settings_file_leaves_the_bot_alone_then_deploys_once_moved(dep)
         code, out, calls = dep.update()
         assert code == 1 and "settings file missing" in out
         assert dep.head == dep.first and not (dep.src / ".failed").exists()
-        assert not {"podman build", "systemctl restart signal-bot.service", "systemctl daemon-reload"} & set(calls)
+        assert not {"podman build", "systemctl restart llm-bot.service", "systemctl daemon-reload"} & set(calls)
         assert dep.state == "active"
     # les commandes affichées suffisent, telles quelles
     for line in out.splitlines():
@@ -159,7 +159,7 @@ def test_failed_rollback_is_said_last(dep):
     assert "THE BOT IS DOWN" in out.strip().splitlines()[-1]
 
 
-RESTART_REST, RESTART_BOT = "systemctl restart signal-rest.service", "systemctl restart signal-bot.service"
+RESTART_REST, RESTART_BOT = "systemctl restart signal-rest.service", "systemctl restart llm-bot.service"
 
 
 def test_signal_rest_is_left_alone_when_only_its_comments_change(dep):

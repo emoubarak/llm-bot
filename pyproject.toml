@@ -1,7 +1,7 @@
 [project]
-name = "signal-llm-bot"
+name = "llm-bot"
 version = "2.0.0"
-description = "Language-model bot for Signal groups on any OpenAI-compatible engine: chat, summaries, images, voice notes"
+description = "Language-model bot for Signal groups, with WhatsApp deploy notes, on any OpenAI-compatible engine: chat, summaries, images, voice notes"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

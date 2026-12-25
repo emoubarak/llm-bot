@@ -250,7 +250,7 @@ def test_the_bots_own_patch_notes_stay_out_of_work_groups(tmp_path):
     now = int(time.time() * 1000)
     for chat in (fun, PIK):
         store.add(StoredMessage(chat, now - 1000, "+bot", "Mop", KIND_BOT, "salut"))
-    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/signal-bot",
+    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/llm-bot",
                  deploy_feeds=f"{gid(PIK)}: acme/app")
     assert ChangelogService(store, s, LLM()).targets() == [fun]
 
@@ -269,7 +269,7 @@ def test_a_work_group_written_by_its_name_gets_no_patch_notes(tmp_path):
     now = int(time.time() * 1000)
     for chat in (fun, PIK):
         store.add(StoredMessage(chat, now - 1000, "+bot", "Mop", KIND_BOT, "salut"))
-    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/signal-bot",
+    s = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", changelog_repo="o/llm-bot",
                  deploy_feeds="Team: acme/app")
     assert ChangelogService(store, s, LLM()).targets({"team": PIK, PIK: PIK}) == [fun]
 

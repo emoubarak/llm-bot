@@ -24,10 +24,11 @@ prompts_custom.py
 # Bot data (database, attachments)
 data/
 # Database backups
-signal-bot-backups/
+llm-bot-backups/
 # Auto-deploy state and log
 deploy/.failed
 deploy/autodeploy.log
 
 # Secrets (never committed)
-signal-bot-secrets/
+llm-bot-secrets/
+signal-bot-secrets

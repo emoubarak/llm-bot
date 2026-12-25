@@ -1,6 +1,6 @@
-name = "signal-bot"
-summary = "A language-model bot for Signal groups, with an admin page, on any OpenAI-compatible engine."
-command = "signal-bot"
-skill = "skills/signal-bot"
+name = "llm-bot"
+summary = "A language-model bot for Signal groups, with WhatsApp deploy notes and an admin page, on any OpenAI-compatible engine."
+command = "llm-bot"
+skill = "skills/llm-bot"
 approvals = false
 engine = true

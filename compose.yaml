@@ -14,7 +14,7 @@ services:
 
   bot:
     build: .
-    container_name: signal-bot
+    container_name: llm-bot
     restart: unless-stopped
     stop_grace_period: 75s  # the bot finishes its answers in progress (60 s max)
     env_file: .env

@@ -1,5 +1,5 @@
 [Unit]
-Description=Checks for a new Signal bot version every 5 minutes
+Description=Checks for a new LLM bot version every 5 minutes
 
 [Timer]
 OnBootSec=2min

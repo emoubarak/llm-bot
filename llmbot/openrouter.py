@@ -164,7 +164,7 @@ class OpenRouter:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         if self.routed:
-            headers["HTTP-Referer"] = "https://github.com/emoubarak/signal-bot"
+            headers["HTTP-Referer"] = "https://github.com/emoubarak/llm-bot"
         # a local server can take minutes to swap a model in: the HTTP timeout must not cut the
         # request before LOCAL_CHAT_DEADLINE does (it did at 180 s, as an empty "network error")
         timeout = max(self._timeout, LOCAL_CHAT_DEADLINE + 30) if local else self._timeout
@@ -185,7 +185,7 @@ class OpenRouter:
         if key:
             headers["Authorization"] = f"Bearer {key}"
         if url.rstrip("/") == BASE_URL:
-            headers["HTTP-Referer"] = "https://github.com/emoubarak/signal-bot"
+            headers["HTTP-Referer"] = "https://github.com/emoubarak/llm-bot"
         return httpx.AsyncClient(base_url=url, timeout=self._timeout, headers=headers)
 
     def reconfigure(self, api_key: str, *, base_url: str = BASE_URL, local: bool = False,

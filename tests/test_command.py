@@ -1,11 +1,11 @@
-"""The `signal-bot` command, in a throwaway HOME with a fake systemctl."""
+"""The `llm-bot` command, in a throwaway HOME with a fake systemctl."""
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-COMMAND = Path(__file__).resolve().parents[1] / "signal-bot"
+COMMAND = Path(__file__).resolve().parents[1] / "llm-bot"
 
 
 def run(tmp_path, *args):
@@ -20,7 +20,7 @@ def run(tmp_path, *args):
 def test_install_writes_once_and_config_hides_secrets(tmp_path):
     assert run(tmp_path, "install").returncode == 0
     path = Path(run(tmp_path, "config", "--path").stdout.strip())
-    assert path == tmp_path / ".config/signal-bot/bot.env" and path.stat().st_mode & 0o777 == 0o600
+    assert path == tmp_path / ".config/llm-bot/bot.env" and path.stat().st_mode & 0o777 == 0o600
     path.write_text("PHONE_NUMBER=+33611111111\nCHAT_API_KEY=sk-secret\nBOT_NAME=Jarvis\n")
     assert run(tmp_path, "install").returncode == 0
     assert "sk-secret" in path.read_text()
@@ -34,10 +34,10 @@ def test_doctor_and_status_answer_in_json(tmp_path):
     done = run(tmp_path, "doctor", "--json")
     assert done.returncode == 1  # the example names no model and no engine
     assert {"status", "name", "detail"} <= set(json.loads(done.stdout)[0])
-    assert json.loads(run(tmp_path, "status", "--json").stdout)["tool"] == "signal-bot"
+    assert json.loads(run(tmp_path, "status", "--json").stdout)["tool"] == "llm-bot"
 
 
 def test_uninstall_keeps_the_config(tmp_path):
     run(tmp_path, "install")
     assert run(tmp_path, "uninstall").returncode == 0
-    assert (tmp_path / ".config/signal-bot/bot.env").exists()
+    assert (tmp_path / ".config/llm-bot/bot.env").exists()

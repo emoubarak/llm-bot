@@ -4,7 +4,7 @@
 # the previous commit and skip the broken one until main moves again.
 set -u
 cd "$(dirname "$0")/.." || exit 1
-exec 9>/tmp/signal-bot-autodeploy.lock
+exec 9>/tmp/llm-bot-autodeploy.lock
 flock -n 9 || exit 0
 log() { echo "$(date -Is) $*"; }
 
@@ -17,12 +17,12 @@ new=$(git rev-parse origin/main)
 log "deploy ${old:0:7} -> ${new:0:7}"
 git merge -q --ff-only origin/main || { log "fast-forward impossible (local changes?)"; exit 1; }
 if docker compose up -d --build bot >/dev/null 2>&1 && sleep 30 &&
-   [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' signal-bot 2>/dev/null)" = "true 0" ]; then
+   [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' llm-bot 2>/dev/null)" = "true 0" ]; then
   log "ok"
   exit 0
 fi
 log "${new:0:7} does not stay up, back to ${old:0:7}"
-docker logs --tail 20 signal-bot 2>&1 | sed 's/^/  | /'
+docker logs --tail 20 llm-bot 2>&1 | sed 's/^/  | /'
 echo "$new" > deploy/.failed
 git reset -q --hard "$old"
 docker compose up -d --build bot >/dev/null 2>&1

@@ -1,0 +1,7 @@
+[Unit]
+Description=Updates the LLM bot from origin/main
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/llm-bot/src/deploy/local/update.sh
+TimeoutStartSec=1200

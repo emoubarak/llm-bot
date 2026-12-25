@@ -1,18 +1,18 @@
-# The Signal bot. Quadlet: systemd --user generates signal-bot.service.
-# The image `localhost/signal-bot:latest` is built by deploy/local/update.sh (first launch included).
+# The LLM bot. Quadlet: systemd --user generates llm-bot.service.
+# The image `localhost/llm-bot:latest` is built by deploy/local/update.sh (first launch included).
 [Unit]
-Description=Signal bot (LLM)
+Description=LLM bot
 After=signal-rest.service network-online.target
 Wants=signal-rest.service network-online.target
 
 [Container]
-ContainerName=signal-bot
-Image=localhost/signal-bot:latest
+ContainerName=llm-bot
+Image=localhost/llm-bot:latest
 # Host network, like Kuma: the bot talks to llama-swap (127.0.0.1:8089) and Kuma (127.0.0.1:3001), which
 # only listen on the machine's loopback.
 Network=host
-# Keys and passwords: outside the repository (~/.config/signal-bot, folder 700, file 600).
-EnvironmentFile=%h/.config/signal-bot/bot.env
+# Keys and passwords: outside the repository (~/.config/llm-bot, folder 700, file 600).
+EnvironmentFile=%h/.config/llm-bot/bot.env
 Environment=SIGNAL_SERVICE=127.0.0.1:8086
 Environment=DATA_DIR=/app/data
 Environment=TZ=Europe/Paris
@@ -21,7 +21,7 @@ Environment=TZ=Europe/Paris
 Environment=ADMIN_HOST=127.0.0.1
 Environment=ADMIN_PORT=8450
 # The SQLite database and the attachments. Named volume: SELinux does not label a folder inside a source checkout.
-Volume=signal-bot-data:/app/data
+Volume=llm-bot-data:/app/data
 # The bot finishes its answers in progress when it stops (60 s at most).
 StopTimeout=75
 

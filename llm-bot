@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""signal-bot: a language-model bot for Signal groups, with an admin page.
+"""llm-bot: a language-model bot for Signal groups (and WhatsApp deploy notes), with an admin page.
 
-Config: ~/.config/signal-bot/bot.env (KEY=VALUE, the file the containers read), plus secrets.env beside it for
-`serve`. SIGNAL_BOT_HOME moves the folder, SIGNAL_BOT_CONFIG names the file. The containers and the auto-update
-timer are set up from deploy/local (see its README): this command writes no systemd unit of its own.
+Config: ~/.config/llm-bot/bot.env (KEY=VALUE, the file the containers read), plus secrets.env beside it for
+`serve`. LLM_BOT_HOME moves the folder, LLM_BOT_CONFIG names the file (the SIGNAL_BOT_* spellings still work).
+The containers and the auto-update timer are set up from deploy/local (see its README): this command writes
+no systemd unit of its own.
 """
 import argparse
 import json
@@ -13,16 +14,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-NAME = "signal-bot"
+NAME = "llm-bot"
 ROOT = Path(__file__).resolve().parent
-UNITS = ("signal-bot.service", "signal-rest.service")
+UNITS = ("llm-bot.service", "signal-rest.service")
 SECRET_MARKS = ("KEY", "TOKEN", "PASSWORD", "SECRET", "_URL", "NUMBER", "NUMBERS", "GROUPS", "FEEDS", "ACCOUNT")
 
 
 def config_path() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    home = os.environ.get("SIGNAL_BOT_HOME") or os.path.join(base, NAME)
-    return Path(os.environ.get("SIGNAL_BOT_CONFIG") or os.path.join(os.path.expanduser(home), "bot.env"))
+    home = os.environ.get("LLM_BOT_HOME") or os.environ.get("SIGNAL_BOT_HOME") or os.path.join(base, NAME)
+    config = os.environ.get("LLM_BOT_CONFIG") or os.environ.get("SIGNAL_BOT_CONFIG")
+    return Path(config or os.path.join(os.path.expanduser(home), "bot.env"))
 
 
 def read_env(path: Path) -> dict:

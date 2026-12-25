@@ -1,8 +1,8 @@
-# Signal LLM Bot
+# LLM Bot
 
-An LLM bot for people who run their own Signal groups: call it by name and it summarizes the chat, explains a message, transcribes voice notes, makes or edits images, searches the web and sets reminders.
+An LLM bot for people who run their own Signal groups: call it by name and it summarizes the chat, explains a message, transcribes voice notes, makes or edits images, searches the web and sets reminders. It also posts deploy notes in WhatsApp chats.
 
-[![tests](https://github.com/emoubarak/signal-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/signal-bot/actions/workflows/tests.yml)
+[![tests](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml)
 
 There are no commands to learn. The model reads the conversation, decides what to do and calls its tools.
 
@@ -51,8 +51,8 @@ You need [uv](https://docs.astral.sh/uv/), Python 3.11+, ffmpeg (voice notes and
 1. Get the code:
 
    ```bash
-   git clone https://github.com/emoubarak/signal-bot.git
-   cd signal-bot
+   git clone https://github.com/emoubarak/llm-bot.git
+   cd llm-bot
    ```
 
 2. Run [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api) (0.101 or newer) in json-rpc mode and link the bot's number:
@@ -68,10 +68,10 @@ You need [uv](https://docs.astral.sh/uv/), Python 3.11+, ffmpeg (voice notes and
 3. Configure, check and run:
 
    ```bash
-   ./signal-bot install   # writes ~/.config/signal-bot/bot.env if absent
-   $EDITOR ~/.config/signal-bot/bot.env
-   ./signal-bot doctor
-   ./signal-bot serve     # or the containers of deploy/local, or compose.yaml with a .env file
+   ./llm-bot install   # writes ~/.config/llm-bot/bot.env if absent
+   $EDITOR ~/.config/llm-bot/bot.env
+   ./llm-bot doctor
+   ./llm-bot serve     # or the containers of deploy/local, or compose.yaml with a .env file
    ```
 
 4. Add the bot to a group and call it by name.
@@ -82,16 +82,16 @@ Call the bot by name in a chat (see above). On the machine:
 
 | Command | What it does |
 |---|---|
-| `signal-bot install` | writes `bot.env` from the example if absent; writes no systemd unit |
-| `signal-bot doctor` | checks the settings (`--json`) |
-| `signal-bot config` | the settings, secrets hidden (`--path` for the file) |
-| `signal-bot status` | the config file and the container units (`--json`) |
-| `signal-bot serve` | runs the bot here without a container |
-| `signal-bot uninstall` | nothing to disable; `--purge` deletes the config |
+| `llm-bot install` | writes `bot.env` from the example if absent; writes no systemd unit |
+| `llm-bot doctor` | checks the settings (`--json`) |
+| `llm-bot config` | the settings, secrets hidden (`--path` for the file) |
+| `llm-bot status` | the config file and the container units (`--json`) |
+| `llm-bot serve` | runs the bot here without a container |
+| `llm-bot uninstall` | nothing to disable; `--purge` deletes the config |
 
 ## Configuration
 
-`serve` and the other commands read `~/.config/signal-bot/bot.env`, then `secrets.env` beside it, then the environment. `SIGNAL_BOT_HOME` moves the folder, `SIGNAL_BOT_CONFIG` names the file. The containers read the file their unit names (`bot.env`), and `compose.yaml` reads `.env`.
+`serve` and the other commands read `~/.config/llm-bot/bot.env`, then `secrets.env` beside it, then the environment. `LLM_BOT_HOME` moves the folder, `LLM_BOT_CONFIG` names the file (the `SIGNAL_BOT_*` spellings still work). The containers read the file their unit names (`bot.env`), and `compose.yaml` reads `.env`.
 
 ### Engines
 
@@ -194,7 +194,7 @@ On a PC with Podman instead of Docker (systemd user units, like the rest of the 
 To deploy every push to `main`, add `deploy/autodeploy.sh` to the server's crontab:
 
 ```
-*/5 * * * * /path/to/signal-bot/deploy/autodeploy.sh >> /path/to/signal-bot/deploy/autodeploy.log 2>&1
+*/5 * * * * /path/to/llm-bot/deploy/autodeploy.sh >> /path/to/llm-bot/deploy/autodeploy.log 2>&1
 ```
 
 It fast-forwards to `origin/main` and rebuilds the bot; if the new version does not stay up for 30 seconds it goes back to the previous commit and skips the broken one until `main` moves again.

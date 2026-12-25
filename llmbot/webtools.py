@@ -553,7 +553,7 @@ async def find_gif(query: str, api_key: str, client: httpx.AsyncClient | None = 
     client = client or httpx.AsyncClient(timeout=HTTP_TIMEOUT, headers={"User-Agent": USER_AGENT})
     try:
         r = await client.get(KLIPY_URL.format(key=api_key), params={
-            "q": query, "per_page": 8, "customer_id": "signal-bot", "rating": GIF_RATING, "locale": "us"})
+            "q": query, "per_page": 8, "customer_id": "llm-bot", "rating": GIF_RATING, "locale": "us"})
         r.raise_for_status()
         items = ((r.json().get("data") or {}).get("data")) or []
         urls = [u for u in (gif_url(i) for i in items if isinstance(i, dict)) if u][:GIF_CHOICES]

@@ -3,12 +3,12 @@
 # bot. If the new version does not stay up 30 s, goes back to the previous one and skips the broken one until the
 # next commit. Same as deploy/autodeploy.sh (Docker, server), for Podman + Quadlet.
 # Before touching the bot, checks that the settings file the new unit asks for exists (ticket #30).
-# Run by signal-bot-update.timer; the copy is a separate clone (~/.local/share/signal-bot/src), so as not to
+# Run by llm-bot-update.timer; the copy is a separate clone (~/.local/share/llm-bot/src), so as not to
 # fight with the working folder.
 set -u
-SRC="${SIGNAL_BOT_SRC:-$HOME/.local/share/signal-bot/src}"
+SRC="${LLM_BOT_SRC:-${SIGNAL_BOT_SRC:-$HOME/.local/share/llm-bot/src}}"
 cd "$SRC" || exit 1
-exec 9>"${SIGNAL_BOT_LOCK:-/tmp/signal-bot-update.lock}"
+exec 9>"${LLM_BOT_LOCK:-${SIGNAL_BOT_LOCK:-/tmp/llm-bot-update.lock}}"
 flock -n 9 || exit 0
 log() { echo "$(date -Is) $*"; }
 
@@ -18,7 +18,7 @@ unit_at() {
   if [ -e "$installed" ] && ! [ "$installed" -ef "$unit" ]; then cat "$installed"; else git show "$1:$unit"; fi
 }
 # Its required settings files ("EnvironmentFile=-…" is optional).
-env_files() { unit_at "$1" signal-bot | sed -n 's/^EnvironmentFile=\([^-].*\)$/\1/p' | sed "s|%h|$HOME|g"; }
+env_files() { unit_at "$1" llm-bot | sed -n 's/^EnvironmentFile=\([^-].*\)$/\1/p' | sed "s|%h|$HOME|g"; }
 
 # The signal-rest unit (the Signal account) without its comments: only a real change restarts it (ticket #31).
 rest_at() { unit_at "$1" signal-rest 2>/dev/null | grep -vE '^[[:space:]]*(#|$)'; }
@@ -43,11 +43,11 @@ restart_and_check() {
   local rest_ok=1
   systemctl --user daemon-reload
   if [ "$rest_changed" = 1 ]; then restart_rest || rest_ok=0; fi
-  systemctl --user reset-failed signal-bot.service 2>/dev/null   # also resets NRestarts
-  systemctl --user restart signal-bot.service
-  sleep "${SIGNAL_BOT_WAIT:-30}"
-  [ "$rest_ok" = 1 ] && [ "$(systemctl --user is-active signal-bot.service)" = "active" ] &&
-    [ "$(systemctl --user show -p NRestarts --value signal-bot.service)" = "0" ] &&
+  systemctl --user reset-failed llm-bot.service 2>/dev/null   # also resets NRestarts
+  systemctl --user restart llm-bot.service
+  sleep "${LLM_BOT_WAIT:-${SIGNAL_BOT_WAIT:-30}}"
+  [ "$rest_ok" = 1 ] && [ "$(systemctl --user is-active llm-bot.service)" = "active" ] &&
+    [ "$(systemctl --user show -p NRestarts --value llm-bot.service)" = "0" ] &&
     { [ "$rest_changed" = 0 ] || { [ "$(systemctl --user is-active signal-rest.service)" = "active" ] &&
       [ "$(systemctl --user show -p NRestarts --value signal-rest.service)" = "0" ]; }; }
 }
@@ -56,7 +56,7 @@ git fetch -q origin main || { log "fetch failed"; exit 1; }
 old=$(git rev-parse HEAD)
 new=$(git rev-parse origin/main)
 first=0
-podman image exists localhost/signal-bot:latest || first=1
+podman image exists localhost/llm-bot:latest || first=1
 [ "$old" = "$new" ] && [ "$first" = 0 ] && exit 0
 [ "$new" = "$(cat .failed 2>/dev/null)" ] && exit 0
 
@@ -87,22 +87,22 @@ fi
 
 log "deploy ${old:0:7} -> ${new:0:7}"
 git merge -q --ff-only origin/main || { log "fast-forward impossible"; exit 1; }
-podman build -q -t localhost/signal-bot:new . >/dev/null || {
+podman build -q -t localhost/llm-bot:new . >/dev/null || {
   log "build failed, staying on ${old:0:7}"; git reset -q --hard "$old"; echo "$new" > .failed; exit 1; }
-podman tag localhost/signal-bot:latest localhost/signal-bot:previous 2>/dev/null
-podman tag localhost/signal-bot:new localhost/signal-bot:latest
+podman tag localhost/llm-bot:latest localhost/llm-bot:previous 2>/dev/null
+podman tag localhost/llm-bot:new localhost/llm-bot:latest
 if restart_and_check; then
   log "ok"
   exit 0
 fi
 log "${new:0:7} does not stay up, back to ${old:0:7}"
 # The unit's journal, not "podman logs": a container that never started has no logs.
-units=(-u signal-bot.service)
+units=(-u llm-bot.service)
 [ "$rest_changed" = 1 ] && units+=(-u signal-rest.service)
 journalctl --user "${units[@]}" -n 20 -o cat --no-pager 2>&1 | sed 's/^/  | /'
 echo "$new" > .failed
 git reset -q --hard "$old"
-if podman image exists localhost/signal-bot:previous; then podman tag localhost/signal-bot:previous localhost/signal-bot:latest; fi
+if podman image exists localhost/llm-bot:previous; then podman tag localhost/llm-bot:previous localhost/llm-bot:latest; fi
 # Last line of the log: it is the one the phone alert shows.
 if restart_and_check; then
   log "rollback ok, the bot runs on ${old:0:7}"
