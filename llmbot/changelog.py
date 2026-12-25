@@ -16,7 +16,7 @@ import httpx
 from signalbot import ReadyHandler, SendMessage
 
 from llmbot import prompts
-from llmbot.deploys import internal_id, parse_feeds, resolve, signal_groups
+from llmbot.deploys import internal_id, note_chat, note_done, note_waiting, parse_feeds, resolve, signal_groups
 from llmbot.store import KIND_BOT, Store, StoredMessage
 
 logger = logging.getLogger("llmbot.changelog")
@@ -70,10 +70,15 @@ async def closed_since(client: httpx.AsyncClient, repo: str, after: float) -> li
 
 
 class ChangelogService(ReadyHandler):
-    def __init__(self, store: Store, settings, llm) -> None:
+    def __init__(self, store: Store, settings, llm, gpu_pause=None) -> None:
         self.store = store
         self.settings = settings
         self.llm = llm
+        self.gpu_pause = gpu_pause   # shared with the handler: no local model call while the GPU is paused
+
+    @property
+    def _gpu_paused(self) -> bool:
+        return bool(self.gpu_pause and getattr(self.gpu_pause, "paused", False))
 
     async def handle_ready(self, context) -> None:
         if self.settings.changelog_repo:
@@ -114,8 +119,10 @@ class ChangelogService(ReadyHandler):
         if marker is None:   # first look ever: from now on, not the backlog
             self.store.set_setting(MARKER, str(now))
             return 0
+        # follow_redirects: after a repository rename GitHub answers 301 to the new name (#35)
         async with httpx.AsyncClient(timeout=20, headers={"Accept": "application/vnd.github+json",
-                                                          "User-Agent": "signal-llm-bot"}) as client:
+                                                          "User-Agent": "signal-llm-bot"},
+                                     follow_redirects=True) as client:
             issues = await closed_since(client, self.settings.changelog_repo, float(marker))
         groups = await self.work_groups()
         done = 0
@@ -156,13 +163,24 @@ class ChangelogService(ReadyHandler):
         system = WRITER.format(personality=(self.settings.personality or prompts.PERSONALITY).strip(),
                                version=f"{datetime.now().strftime('%y.%m')}.{issue['number']}",
                                number=issue["number"])
+        key = f"changelog:#{issue['number']}"
         try:
-            reply = await self.llm.chat(model=self.settings.chat_model, temperature=0.9, max_tokens=300,
-                                        messages=[{"role": "system", "content": system},
-                                                  {"role": "user", "content": what}])
+            reply = await note_chat(self.llm, self.settings, self._gpu_paused,
+                                    model=self.settings.chat_model, temperature=0.9, max_tokens=300,
+                                    messages=[{"role": "system", "content": system},
+                                              {"role": "user", "content": what}])
         except Exception as e:
             logger.warning("changelog #%s not written (%s)", issue["number"], e)
+            note_waiting(self.store, key)
+            return ""
+        if reply is None:   # GPU busy and no fallback: the local model was not called at all
+            waited = note_waiting(self.store, key)
+            logger.info("changelog #%s waits for the GPU (waiting %.0f min)", issue["number"], waited)
             return ""
         text = (reply.text or "").strip().strip('"')
+        if not text:
+            note_waiting(self.store, key)
+            return ""
+        note_done(self.store, key)
         text = re.sub(r"[ \t]*—[ \t]*", ", ", text)
         return text if f"#{issue['number']}" in text else (text and f"{text} (#{issue['number']})")

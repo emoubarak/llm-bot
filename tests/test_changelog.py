@@ -1,9 +1,10 @@
 """Satirical changelog of fixed tickets (2026-11-29)."""
 import asyncio
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
-from llmbot import changelog
+from llmbot import changelog, deploys
 from llmbot.changelog import ChangelogService, is_group
 from llmbot.config import Settings
 from llmbot.store import KIND_BOT, Store, StoredMessage
@@ -86,6 +87,46 @@ def test_a_ticket_the_model_could_not_write_is_tried_again(tmp_path, monkeypatch
     assert asyncio.run(svc.look(bot)) == 0 and svc.store.get_setting(changelog.MARKER) == "1795980000"
     svc.llm.text = "hotfix #19 : je parle enfin à la bonne personne"
     assert asyncio.run(svc.look(bot)) == 1
+
+
+def test_a_renamed_repository_redirect_is_followed(tmp_path, monkeypatch):
+    """GitHub answers 301 for the old repo name after a rename (#35): the look must follow it, not fail."""
+    import httpx
+
+    svc, bot = service(tmp_path), Bot()
+    svc.settings = replace(svc.settings, changelog_repo="emoubarak/signal-bot")   # the pre-rename name
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url.path))
+        if request.url.path == "/repos/emoubarak/signal-bot/issues":
+            return httpx.Response(301, headers={"Location": "https://api.github.com/repos/emoubarak/llm-bot/issues"})
+        assert request.url.path == "/repos/emoubarak/llm-bot/issues"
+        return httpx.Response(200, json=[])
+
+    real = httpx.AsyncClient
+
+    def factory(**kw):
+        return real(transport=httpx.MockTransport(handler), **kw)
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+    assert asyncio.run(svc.look(bot)) == 0
+    assert seen == ["/repos/emoubarak/signal-bot/issues", "/repos/emoubarak/llm-bot/issues"]
+
+
+def test_a_ticket_waits_while_the_gpu_is_busy_without_calling_the_model(tmp_path, monkeypatch):
+    svc, bot = service(tmp_path), Bot()
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+
+    async def fake(client, repo, after):
+        return [ISSUE] if after < changelog._ts(ISSUE["closed_at"]) else []
+    monkeypatch.setattr(changelog, "closed_since", fake)
+    svc.gpu_pause = SimpleNamespace(paused=True)
+    assert asyncio.run(svc.look(bot)) == 0 and svc.llm.calls == []          # no local model call at all
+    assert svc.store.get_setting(changelog.MARKER) == "1795980000"          # retried at the next look
+    assert [n["note"] for n in deploys.pending_notes(svc.store)] == ["changelog:#19"]
+    svc.gpu_pause.paused = False
+    assert asyncio.run(svc.look(bot)) == 1 and deploys.pending_notes(svc.store) == []
 
 
 def test_a_ticket_closed_twice_is_told_once(tmp_path, monkeypatch):

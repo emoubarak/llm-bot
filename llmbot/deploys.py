@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 import httpx
 from signalbot import ReadyHandler, SendMessage
 
-from llmbot import prompts, whatsapp
+from llmbot import openrouter, prompts, whatsapp
 from llmbot.store import KIND_BOT, Store, StoredMessage
 
 logger = logging.getLogger("llmbot.deploys")
@@ -92,6 +92,73 @@ no em dash, no title (the header is added for you).
 
 PROMOTED = ("These changes were already announced when they reached the test version: say in one or two lines that "
             "they are now live for everyone, naming the main ones only.\n")
+
+# A note that could not be written yet (GPU busy with a render, local model failing): the store keeps when it
+# started waiting (`note_pending:<key>`), so the admin page can say so instead of the silence looking like a
+# broken bot (ticket #33). Past the alert delay it is logged once and flagged on the page.
+PENDING_PREFIX = "note_pending:"
+PENDING_ALERT_MINUTES = 30
+
+
+def pending_notes(store: Store | None, now: float | None = None) -> list[dict]:
+    """Notes waiting to be written: label, minutes waited, and whether that is too long."""
+    if store is None:
+        return []
+    now = time.time() if now is None else now
+    out = []
+    for key, value in store.settings_with_prefix(PENDING_PREFIX):
+        if key.endswith(":alerted"):
+            continue
+        try:
+            waited = (now - float(value)) / 60
+        except ValueError:
+            continue
+        out.append({"note": key[len(PENDING_PREFIX):], "waiting_minutes": round(waited),
+                    "waiting_too_long": waited >= PENDING_ALERT_MINUTES})
+    return sorted(out, key=lambda n: -n["waiting_minutes"])
+
+
+def note_waiting(store: Store | None, key: str, now: float | None = None) -> float:
+    """Mark a note as waiting (first time only). Returns the minutes waited so far."""
+    if store is None:
+        return 0.0
+    now = time.time() if now is None else now
+    setting = PENDING_PREFIX + key
+    first = store.get_setting(setting)
+    if first is None:
+        store.set_setting(setting, str(now))
+        return 0.0
+    waited = (now - float(first)) / 60
+    if waited >= PENDING_ALERT_MINUTES and not store.get_setting(setting + ":alerted"):
+        store.set_setting(setting + ":alerted", "1")
+        logger.warning("note %s waiting %.0f min: still not written", key, waited)
+    return waited
+
+
+def note_done(store: Store | None, key: str) -> None:
+    if store is None:
+        return
+    store.set_setting(PENDING_PREFIX + key, None)
+    store.set_setting(PENDING_PREFIX + key + ":alerted", None)
+
+
+async def note_chat(llm, settings, gpu_paused: bool, **kw):
+    """One chat call for a background note (deploy or changelog).
+
+    While the GPU serves something else, the local server must not be asked to load a model it cannot fit
+    (ticket #33: one failed start every poll for a whole render): with the OpenRouter fallback on, the note
+    goes there straight away; without it, None comes back and the caller leaves the note for the next look.
+    Otherwise the call is the usual one, with the fallback-on-error the agent chats already get."""
+    if gpu_paused:
+        if not getattr(settings, "fallback_enabled", False):
+            return None
+        kw["model"] = settings.fallback_model
+        return await llm.chat(**kw)
+    token = openrouter.chat_fallback.set(bool(getattr(settings, "fallback_enabled", False)))
+    try:
+        return await llm.chat(**kw)
+    finally:
+        openrouter.chat_fallback.reset(token)
 
 
 @dataclass
@@ -250,11 +317,16 @@ def only_invisible(files: list[dict]) -> bool:
 
 
 class DeployService(ReadyHandler):
-    def __init__(self, store: Store, settings, llm) -> None:
+    def __init__(self, store: Store, settings, llm, gpu_pause=None) -> None:
         self.store = store
         self.settings = settings
         self.llm = llm
+        self.gpu_pause = gpu_pause   # the handler's GpuPause, shared: notes must not call the local model while paused
         self._workflows: dict[str, tuple[float, list[tuple[int, str]]]] = {}
+
+    @property
+    def _gpu_paused(self) -> bool:
+        return bool(self.gpu_pause and getattr(self.gpu_pause, "paused", False))
 
     async def handle_ready(self, context) -> None:
         asyncio.create_task(self._loop(context.bot))
@@ -459,7 +531,7 @@ class DeployService(ReadyHandler):
         name = repo.split("/", 1)[1]
         notes = {}
         for tone in sorted({t for _, t in chats}):
-            text = await self.write(name, platform, changes, tone, False)
+            text = await self.write(name, platform, changes, tone, False, pending_key=key)
             if text is None:   # the model did not answer: the next look tries again
                 logger.warning("deploys: %s %s release left for the next look", repo, platform)
                 return 0
@@ -584,7 +656,7 @@ class DeployService(ReadyHandler):
                 return 0
             notes = {}
             for tone in {t for _, t in chats}:
-                text = await self.write(name, env, changes, tone, promoted)
+                text = await self.write(name, env, changes, tone, promoted, pending_key=key)
                 if text is None:   # the model did not answer: the marker stays, the next look tries again
                     logger.warning("deploys: %s %s left for the next look", repo, branch)
                     return 0
@@ -656,21 +728,33 @@ class DeployService(ReadyHandler):
             pending.pop(0)
             self.store.set_setting("deploy_wa_pending", json.dumps(pending, ensure_ascii=False))
 
-    async def write(self, project: str, env: str, changes: list[str], tone: str, promoted: bool) -> str | None:
-        """The note with its header; "" when nothing is worth telling, None when the model did not answer."""
+    async def write(self, project: str, env: str, changes: list[str], tone: str, promoted: bool,
+                    pending_key: str | None = None) -> str | None:
+        """The note with its header; "" when nothing is worth telling, None when the model did not answer
+        (the note then waits: marked pending for the admin page, retried at the next look)."""
         fill = dict(project=project, where=WHERE[env], nothing=NOTHING, promoted=PROMOTED if promoted else "",
                     personality=(self.settings.personality or prompts.PERSONALITY).strip())
         system = (SATIRE if tone == "satire" else PLAIN).format(**fill)
+        key = pending_key or f"deploy:{project}:{env}"
         try:
-            reply = await self.llm.chat(model=self.settings.chat_model, temperature=0.9 if tone == "satire" else 0.3,
-                                        max_tokens=400, messages=[{"role": "system", "content": system},
-                                                                  {"role": "user", "content": "\n".join(changes)}])
+            reply = await note_chat(self.llm, self.settings, self._gpu_paused,
+                                    model=self.settings.chat_model,
+                                    temperature=0.9 if tone == "satire" else 0.3, max_tokens=400,
+                                    messages=[{"role": "system", "content": system},
+                                              {"role": "user", "content": "\n".join(changes)}])
         except Exception as e:
             logger.warning("deploys: note on %s not written (%s)", project, e)
+            note_waiting(self.store, key)
+            return None
+        if reply is None:   # GPU busy and no fallback: the local model was not called at all
+            waited = note_waiting(self.store, key)
+            logger.info("deploys: note on %s waits for the GPU (waiting %.0f min)", project, waited)
             return None
         text = (reply.text or "").strip().strip('"')
         if not text:
+            note_waiting(self.store, key)
             return None
+        note_done(self.store, key)
         if re.fullmatch(rf"\W*{NOTHING}\W*", text, re.I):   # only the word: "• rien de spécial" is a note
             return ""
         text = re.sub(r"[ \t]*—[ \t]*", ", ", text)

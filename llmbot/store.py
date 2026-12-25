@@ -440,6 +440,11 @@ class Store:
             self._db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, value))
         self._db.commit()
 
+    def settings_with_prefix(self, prefix: str) -> list[tuple[str, str]]:
+        rows = self._db.execute("SELECT key, value FROM settings WHERE key LIKE ? ORDER BY key",
+                                (prefix + "%",)).fetchall()
+        return [(r["key"], r["value"]) for r in rows]
+
     # ── context clearing (/clear) ────────────────────────────────────────────
 
     def clear_context(self, chat_id: str, ts: int) -> int:

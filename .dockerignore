@@ -6,4 +6,3 @@ tests
 .pytest_cache
 __pycache__
 llm-bot-secrets
-signal-bot-secrets

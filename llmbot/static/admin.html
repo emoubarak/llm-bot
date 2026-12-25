@@ -623,6 +623,8 @@ function pageOverview() {
   const out = [];
   if (S.restart_pending.length) out.push(h("div", { class: "banner warn" }, h("span", null, h("b", null, "A restart is needed "), "to apply: " + S.restart_pending.map(k => (DEF[k] || [k])[0].toLowerCase()).join(", ") + "."),
     h("button", { class: "btn sm", onclick: restart }, "Restart now")));
+  const waiting = (st.pending_notes || []).filter(n => n.waiting_too_long);
+  if (waiting.length) out.push(h("div", { class: "banner warn" }, h("span", null, h("b", null, "Notes waiting "), "half an hour or more: " + waiting.map(n => n.note + " (" + n.waiting_minutes + " min)").join(", ") + ".")));
   out.push(h("div", { class: "cards3" },
     statCard("Provider", st.provider === "local" ? "Local server" : st.provider === "custom" ? "Custom endpoint" : "OpenRouter", st.chat_model + (st.fallback_model ? " · fallback: " + st.fallback_model : "")),
     statCard("Signal", sigPill, sig ? (sig.phone_number || "No number") : "", null),

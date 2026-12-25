@@ -105,8 +105,8 @@ def main() -> None:
     )
     bot.register(handler.pause)  # pauses the answers while the GPU serves something other than a model
     bot.register(ReminderService(store, settings))  # posts the reminders that come due, also after a restart
-    bot.register(ChangelogService(store, live, llm))  # announces the bot's fixed tickets, as a satirical patch note
-    bot.register(DeployService(store, live, llm))  # tells the groups that follow a project what each deploy changed
+    bot.register(ChangelogService(store, live, llm, gpu_pause=handler.pause))  # announces the bot's fixed tickets
+    bot.register(DeployService(store, live, llm, gpu_pause=handler.pause))  # tells the groups what each deploy changed
     if settings.announce_startup:
         # handle_ready runs once, after the groups are resolved: the announcement
         # can then name the model that actually serves it

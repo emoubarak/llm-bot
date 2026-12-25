@@ -31,4 +31,3 @@ deploy/autodeploy.log
 
 # Secrets (never committed)
 llm-bot-secrets/
-signal-bot-secrets

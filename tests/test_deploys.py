@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -528,6 +529,51 @@ def test_what_changed_reads_the_period_only(tmp_path):
     prod = asyncio.run(svc.report(["acme/app"], 7 * 24, env="prod", now=now))
     assert "test (develop)" not in prod and "prod (main)" in prod
     assert "Nothing was put online" in asyncio.run(svc.report(["acme/app"], 1, now=now))
+
+
+def _one_deploy(svc, gh):
+    gh.runs = {"main": "m1"}
+    bot = Bot()
+    asyncio.run(svc.look(bot))
+    gh.runs = {"main": "m2"}
+    gh.compares["m1...m2"] = {"status": "ahead", "files": [{"filename": "src/x.ts"}],
+                              "commits": [commit("c", "feat: faster dashboard")]}
+    return bot
+
+
+def test_a_note_waits_while_the_gpu_is_busy_without_calling_the_model(tmp_path):
+    """Ticket #33: during a render the note must not ask llama-swap to load a model that cannot fit."""
+    svc, gh = service(tmp_path, LLM("• Le tableau de bord charge plus vite"))
+    svc.settings = replace(svc.settings, chat_model="local-model")
+    bot = _one_deploy(svc, gh)
+    svc.gpu_pause = SimpleNamespace(paused=True)
+    assert asyncio.run(svc.look(bot)) == 0 and svc.llm.calls == [] and not bot.sent
+    assert svc.store.get_setting("deploy:acme/app:main") == "m1"      # retried at the next look
+    assert [n["note"] for n in deploys.pending_notes(svc.store)] == ["deploy:acme/app:main"]
+    svc.gpu_pause.paused = False
+    assert asyncio.run(svc.look(bot)) == 1 and "plus vite" in bot.sent[0][1]
+    assert deploys.pending_notes(svc.store) == []                     # no longer waiting
+
+
+def test_a_note_uses_the_fallback_while_the_gpu_is_busy(tmp_path):
+    svc, gh = service(tmp_path, LLM("• Le tableau de bord charge plus vite"))
+    svc.settings = replace(svc.settings, chat_model="local-model", local_base_url="http://127.0.0.1:8089/v1",
+                           openrouter_fallback=True, fallback_model="fb/model")
+    bot = _one_deploy(svc, gh)
+    svc.gpu_pause = SimpleNamespace(paused=True)
+    assert asyncio.run(svc.look(bot)) == 1 and "plus vite" in bot.sent[0][1]
+    assert svc.llm.calls[0]["model"] == "fb/model"                    # written without the local model
+
+
+def test_a_note_waiting_too_long_is_flagged_for_the_admin_page(tmp_path):
+    svc, _ = service(tmp_path, LLM())
+    svc.store.set_setting(deploys.PENDING_PREFIX + "deploy:acme/app:main", str(time.time() - 3600))
+    svc.store.set_setting(deploys.PENDING_PREFIX + "deploy:acme/app:main:alerted", "1")   # already logged once
+    notes = deploys.pending_notes(svc.store)
+    assert notes == [{"note": "deploy:acme/app:main", "waiting_minutes": 60, "waiting_too_long": True}]
+    deploys.note_done(svc.store, "deploy:acme/app:main")
+    assert deploys.pending_notes(svc.store) == []
+    assert svc.store.get_setting(deploys.PENDING_PREFIX + "deploy:acme/app:main:alerted") is None
 
 
 def test_the_tool_is_offered_only_in_a_chat_that_follows_deploys(tmp_path):

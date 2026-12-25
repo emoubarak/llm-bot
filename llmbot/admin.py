@@ -249,6 +249,7 @@ class AdminService:
             "messages": n_messages, "chats": n_chats, "last_message_ts": last,
             "cost_24h": round(cost_day, 4), "cost_30d": round(cost_month, 4),
             "signal_service": s.signal_service, "phone_number": s.phone_number,
+            "pending_notes": deploys.pending_notes(self.store),   # notes waiting on the GPU/model (#33)
         }
 
     def _tools(self, s: Settings) -> list[dict]:

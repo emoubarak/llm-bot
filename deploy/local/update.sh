@@ -6,9 +6,9 @@
 # Run by llm-bot-update.timer; the copy is a separate clone (~/.local/share/llm-bot/src), so as not to
 # fight with the working folder.
 set -u
-SRC="${LLM_BOT_SRC:-${SIGNAL_BOT_SRC:-$HOME/.local/share/llm-bot/src}}"
+SRC="${LLM_BOT_SRC:-$HOME/.local/share/llm-bot/src}"
 cd "$SRC" || exit 1
-exec 9>"${LLM_BOT_LOCK:-${SIGNAL_BOT_LOCK:-/tmp/llm-bot-update.lock}}"
+exec 9>"${LLM_BOT_LOCK:-/tmp/llm-bot-update.lock}"
 flock -n 9 || exit 0
 log() { echo "$(date -Is) $*"; }
 
@@ -45,7 +45,7 @@ restart_and_check() {
   if [ "$rest_changed" = 1 ]; then restart_rest || rest_ok=0; fi
   systemctl --user reset-failed llm-bot.service 2>/dev/null   # also resets NRestarts
   systemctl --user restart llm-bot.service
-  sleep "${LLM_BOT_WAIT:-${SIGNAL_BOT_WAIT:-30}}"
+  sleep "${LLM_BOT_WAIT:-30}"
   [ "$rest_ok" = 1 ] && [ "$(systemctl --user is-active llm-bot.service)" = "active" ] &&
     [ "$(systemctl --user show -p NRestarts --value llm-bot.service)" = "0" ] &&
     { [ "$rest_changed" = 0 ] || { [ "$(systemctl --user is-active signal-rest.service)" = "active" ] &&
