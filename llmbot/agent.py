@@ -1983,7 +1983,9 @@ class Agent:
         result.text = re.sub(r"[ \t]*—[ \t]*", ", ", result.text)
         if "<tool_call>" in result.text or "<function=" in result.text:
             logger.warning("tool call markup in the final answer, removed: %s", result.text[:120])
-            result.text = strip_tool_markup(result.text) or ("" if result.images else message(self.settings, "msg_lost_in_tools"))
+            result.text = strip_tool_markup(result.text) or (
+                "" if result.images else message(self.settings, "msg_lost_in_tools", project=is_project_req(req))
+            )
         # the model sometimes copies the "[HH:MM] Name : " header of the transcript it was shown
         result.text = re.sub(rf"^\s*(\[\d{{1,2}}:\d{{2}}\]\s*)?{re.escape(self.settings.bot_name)}\s*:\s*", "",
                              result.text, flags=re.IGNORECASE)

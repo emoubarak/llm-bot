@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from signalbot import DataMessageContext, DataMessageHandler, EditMessage, RemoteDeleteContext, RemoteDeleteHandler, SendMessage
 
-from llmbot import prompts, syncflag
+from llmbot import deploys, prompts, syncflag
 from llmbot.agent import Agent, AgentRequest
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
@@ -96,7 +96,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         # and the replaced ones go to the model with it so nothing they asked is lost
         self._waiting: dict[tuple[str, str], tuple[str, int]] = {}
         self._replaced: dict[tuple[str, str], list[StoredMessage]] = defaultdict(list)
-        self.pause = GpuPause(settings)  # registered by bot.py: it polls the GPU
+        self.pause = GpuPause(settings, store)  # registered by bot.py: it polls the GPU
 
     def _compile_names(self) -> re.Pattern:
         names = [self.settings.bot_name, *self.settings.bot_aliases]
@@ -148,11 +148,17 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             else:
                 self._spawn(self._converse(c, rec))
 
+    def _is_project_chat(self, c: DataMessageContext, rec: StoredMessage) -> bool:
+        return not c.message.is_private() and bool(
+            deploys.repos_for_chat(self.store, self.settings, rec.chat_id, self._chat_name(c))
+        )
+
     async def _say_paused(self, c: DataMessageContext, rec: StoredMessage) -> None:
         """The GPU serves something other than a model: no model call, the pause message (not stored: not an answer)."""
-        self.pause.told.add(rec.chat_id)
+        proj = self._is_project_chat(c, rec)
+        self.pause.told[rec.chat_id] = proj
         try:
-            await c.reply(SendMessage(text=message(self.settings, "msg_gpu_pause")))
+            await c.reply(SendMessage(text=message(self.settings, "msg_gpu_pause", project=proj)))
         except Exception:
             logger.exception("pause message failed")
 
@@ -246,7 +252,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
     async def _clear_context(self, c: DataMessageContext, rec: StoredMessage) -> None:
         hidden = self.store.clear_context(rec.chat_id, rec.ts)
         logger.info("[%s] context cleared by the owner (%d earlier messages hidden)", rec.chat_id[:12], hidden)
-        await self._say(c, rec, message(self.settings, "msg_cleared", hidden=hidden))
+        await self._say(c, rec, message(self.settings, "msg_cleared", project=self._is_project_chat(c, rec), hidden=hidden))
 
     def _task_done(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)
@@ -645,17 +651,18 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             if used >= limit:
                 if rec.author_id not in self._warned:
                     self._warned.add(rec.author_id)
-                    await self._say(c, rec, message(self.settings, "msg_rate_limit", limit=limit))
+                    await self._say(c, rec, message(self.settings, "msg_rate_limit",
+                                                    project=self._is_project_chat(c, rec), limit=limit))
                 return None
             self._warned.discard(rec.author_id)
         return self._usage(c, kind, self.chat_model, 0.0)
 
     # ── conversation with the bot ───────────────────────────────────────────
 
-    async def _loading_notice(self, c: DataMessageContext) -> None:
+    async def _loading_notice(self, c: DataMessageContext, project: bool = False) -> None:
         await asyncio.sleep(LOADING_NOTICE_SECONDS)
         try:
-            await c.reply(SendMessage(text=message(self.settings, "msg_loading")))  # not stored: it is not an answer
+            await c.reply(SendMessage(text=message(self.settings, "msg_loading", project=project)))  # not stored: it is not an answer
         except Exception:
             logger.exception("loading notice failed")
 
@@ -686,6 +693,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
 
     async def _answer(self, c: DataMessageContext, rec: StoredMessage, order: int | None = None,
                       replaced: list[StoredMessage] | None = None) -> None:
+        proj = self._is_project_chat(c, rec)
         slot = await self._reserve(c, rec, USAGE_CHAT)
         if slot is None:
             return
@@ -693,7 +701,7 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         queued = self.settings.local_chat and ahead >= QUEUE_NOTICE_AHEAD
         if queued:
             try:  # not stored: it is not an answer
-                await c.reply(SendMessage(text=message(self.settings, "msg_queued", ahead=ahead)))
+                await c.reply(SendMessage(text=message(self.settings, "msg_queued", project=proj, ahead=ahead)))
             except Exception:
                 logger.exception("queue notice failed")
         thread = self.store.conversation_thread(rec.chat_id, rec.ts) or [rec]
@@ -721,18 +729,18 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         except Exception as e:
             logger.debug("start_typing failed: %s", e)
         # a local model can take minutes to load or to get its turn: tell the group once, not after the deadline
-        notice = asyncio.create_task(self._loading_notice(c)) if self.settings.local_chat and not queued else None
+        notice = asyncio.create_task(self._loading_notice(c, proj)) if self.settings.local_chat and not queued else None
         if notice is not None:
             req.on_model_reply = notice.cancel  # the model answered: it was not waiting any more
         try:
             result = await self.agent.run(req, chat_model=self.chat_model)
         except OpenRouterError as e:
             logger.error("agent failed: %s", e)
-            await self._say(c, rec, message(self.settings, "msg_model_error", error=e))
+            await self._say(c, rec, message(self.settings, "msg_model_error", project=proj, error=e))
             return
         except Exception:
             logger.exception("agent failed")
-            await self._say(c, rec, message(self.settings, "msg_unexpected_error"))
+            await self._say(c, rec, message(self.settings, "msg_unexpected_error", project=proj))
             return
         finally:
             if notice is not None:

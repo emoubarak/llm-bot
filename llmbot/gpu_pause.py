@@ -13,6 +13,7 @@ import logging
 import httpx
 from signalbot import ReadyHandler, SendMessage
 
+from llmbot import deploys
 from llmbot.config import message
 
 logger = logging.getLogger("llmbot.gpu_pause")
@@ -22,10 +23,11 @@ CONFIRM_READS = 2   # same answer this many times in a row before the state chan
 
 
 class GpuPause(ReadyHandler):
-    def __init__(self, settings) -> None:
+    def __init__(self, settings, store=None) -> None:
         self.settings = settings
+        self.store = store
         self.paused = False
-        self.told: set[str] = set()   # chats that got the pause message during this pause
+        self.told: dict[str, bool] = {}   # chat_id -> whether the chat is a project group
         self._streak = 0
 
     @property
@@ -67,8 +69,9 @@ class GpuPause(ReadyHandler):
             logger.info("GPU taken by something other than a model: bot paused")
             return
         logger.info("GPU free again: bot back, telling %d chat(s)", len(self.told))
-        text = message(self.settings, "msg_gpu_back")
-        for chat_id in sorted(self.told):
+        for chat_id, is_proj in sorted(self.told.items()):
+            proj = is_proj or (self.store is not None and bool(deploys.repos_for_chat(self.store, self.settings, chat_id)))
+            text = message(self.settings, "msg_gpu_back", project=proj)
             try:
                 await bot.messages.send(SendMessage(text=text), chat_id)
             except Exception as e:

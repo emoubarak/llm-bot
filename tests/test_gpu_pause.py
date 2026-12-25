@@ -101,4 +101,33 @@ async def test_a_short_loan_does_not_flap(mocker, tmp_path):
 
 
 def test_settings_are_editable_from_the_admin_page():
-    assert {"gpu_pause", "gpu_busy_url", "msg_gpu_pause", "msg_gpu_back"} <= set(FIELDS)
+    assert {"gpu_pause", "gpu_busy_url", "msg_gpu_pause", "msg_gpu_back",
+            "msg_gpu_pause_project", "msg_gpu_back_project"} <= set(FIELDS)
+
+
+async def test_project_group_uses_neutral_gpu_pause_and_system_messages(mocker, tmp_path):
+    from tests.conftest import CHAT_ID
+
+    h = Harness(
+        mocker, tmp_path,
+        gpu_busy_url=URL, gpu_pause=True, deploy_feeds=f"{CHAT_ID}: acme/app",
+        msg_gpu_pause="fun slang pause", msg_gpu_back="fun slang back",
+        msg_loading="slang loading", msg_rate_limit="slang limit {limit}",
+        rate_limit_per_hour=1,
+    )
+    p, bot, state = h.handler.pause, FakeBot(), {"busy": True}
+    c = client(state)
+    await ticks(p, bot, c, CONFIRM_READS)
+    assert p.paused
+
+    await h.run(group_message(PAUL, "Jarvis t'es la ?"))
+    assert h.sent_texts() == ["GPU busy on another task right now, I will post here once I am back."]
+
+    state["busy"] = False
+    await ticks(p, bot, c, CONFIRM_READS)
+    assert [t for t, _ in bot.sent] == ["GPU is free again, back online (please resend your request if needed)."]
+
+    # Also verify rate-limit in project chat ignores fun slang override
+    await h.run(group_message(PAUL, "Jarvis ticket 1"))
+    await h.run(group_message(PAUL, "Jarvis ticket 2"))
+    assert "Slow down: 1 requests per hour limit reached." in h.sent_texts()[-1]

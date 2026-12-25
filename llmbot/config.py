@@ -45,6 +45,8 @@ MESSAGE_DEFAULTS = {
     "msg_who_is": "Who is {name}? Tell me (a nickname of someone), or add their photo on the People page.",
     "msg_gpu_pause": "On a smoke break, back in a bit",
     "msg_gpu_back": "Ah, that felt good. I am back",
+    "msg_gpu_pause_project": "GPU busy on another task right now, I will post here once I am back.",
+    "msg_gpu_back_project": "GPU is free again, back online (please resend your request if needed).",
 }
 MESSAGE_PLACEHOLDERS = {
     "msg_which_group": ("groups",), "msg_who_is": ("name",), "msg_group_post_failed": ("group",),
@@ -53,13 +55,25 @@ MESSAGE_PLACEHOLDERS = {
 }
 
 
-def message(settings, key: str, **values) -> str:
-    """The text of a fixed message with its {names} filled in; the default text if the saved one cannot be."""
-    text = getattr(settings, key, None) or MESSAGE_DEFAULTS[key]
+_PROJECT_MESSAGE_KEY = {
+    "msg_gpu_pause": "msg_gpu_pause_project",
+    "msg_gpu_back": "msg_gpu_back_project",
+}
+
+
+def message(settings, key: str, *, project: bool = False, **values) -> str:
+    """The text of a fixed message with its {names} filled in; the default text if the saved one cannot be.
+    When `project=True`, uses dedicated neutral project messages and falls back to clean defaults so fun-chat
+    slang overrides never leak into project groups."""
+    effective_key = _PROJECT_MESSAGE_KEY.get(key, key) if project else key
+    if project and effective_key not in _PROJECT_MESSAGE_KEY.values():
+        text = MESSAGE_DEFAULTS[effective_key]
+    else:
+        text = getattr(settings, effective_key, None) or MESSAGE_DEFAULTS[effective_key]
     try:
         return text.format(**values)
     except (KeyError, IndexError, ValueError):
-        return MESSAGE_DEFAULTS[key].format(**values)
+        return MESSAGE_DEFAULTS[effective_key].format(**values)
 
 
 @dataclass(frozen=True)
@@ -189,6 +203,8 @@ class Settings:
     msg_who_is: str = MESSAGE_DEFAULTS["msg_who_is"]
     msg_gpu_pause: str = MESSAGE_DEFAULTS["msg_gpu_pause"]
     msg_gpu_back: str = MESSAGE_DEFAULTS["msg_gpu_back"]
+    msg_gpu_pause_project: str = MESSAGE_DEFAULTS["msg_gpu_pause_project"]
+    msg_gpu_back_project: str = MESSAGE_DEFAULTS["msg_gpu_back_project"]
 
     @property
     def local_chat(self) -> bool:
