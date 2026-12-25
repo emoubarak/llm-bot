@@ -81,6 +81,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pending_issues (
+    chat_id    TEXT    NOT NULL,
+    user_id    TEXT    NOT NULL,
+    bot_ts     INTEGER,
+    payload    TEXT    NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, user_id)
+);
 """
 
 
@@ -456,3 +465,48 @@ class Store:
     @staticmethod
     def _clear_key(chat_id: str) -> str:
         return f"context_cleared_at:{chat_id}"
+
+    # ── pending issue drafts ────────────────────────────────────────────────
+
+    def set_pending_issue(self, chat_id: str, user_id: str, payload: dict, expires_at_ms: int,
+                          bot_ts: int | None = None) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO pending_issues (chat_id, user_id, bot_ts, payload, expires_at) VALUES (?,?,?,?,?)",
+            (chat_id, user_id, bot_ts, json.dumps(payload, ensure_ascii=False), expires_at_ms),
+        )
+        self._db.commit()
+
+    def attach_pending_issue_bot_ts(self, chat_id: str, user_id: str, bot_ts: int) -> None:
+        self._db.execute(
+            "UPDATE pending_issues SET bot_ts=? WHERE chat_id=? AND user_id=?",
+            (bot_ts, chat_id, user_id),
+        )
+        self._db.commit()
+
+    def get_pending_issue(self, chat_id: str, user_id: str, now_ms: int,
+                          reply_to_ts: int | None = None) -> dict | None:
+        """Unexpired pending issue draft for (chat, user) or matching a reply to the draft message `bot_ts`."""
+        self._db.execute("DELETE FROM pending_issues WHERE expires_at <= ?", (now_ms,))
+        self._db.commit()
+        row = self._db.execute(
+            "SELECT user_id, bot_ts, payload FROM pending_issues WHERE chat_id=? AND user_id=?",
+            (chat_id, user_id),
+        ).fetchone()
+        if row is None and reply_to_ts is not None:
+            row = self._db.execute(
+                "SELECT user_id, bot_ts, payload FROM pending_issues WHERE chat_id=? AND bot_ts=?",
+                (chat_id, reply_to_ts),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            data = json.loads(row["payload"])
+        except ValueError:
+            return None
+        data["_owner_user_id"] = row["user_id"]
+        data["_bot_ts"] = row["bot_ts"]
+        return data
+
+    def clear_pending_issue(self, chat_id: str, user_id: str) -> None:
+        self._db.execute("DELETE FROM pending_issues WHERE chat_id=? AND user_id=?", (chat_id, user_id))
+        self._db.commit()

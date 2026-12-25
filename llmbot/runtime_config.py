@@ -21,7 +21,10 @@ UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 # Every tool the page can switch off, as the model sees its name.
 TOOL_SWITCHES = ["generate_image", "send_gif", "make_meme", "get_spend", "web_search", "read_page", "get_weather", "get_time",
                  "calculate", "pick_random", "search_messages", "member_stats", "rank_members", "remind", "remember_who",
-                 "remember_face", "send_to_group", "what_changed"]
+                 "remember_face", "send_to_group", "what_changed", "list_issues", "project_status", "create_issue",
+                 "comment_issue"]
+
+ISSUE_ACCESS_CHOICES = ("members", "owner", "off")
 
 
 @dataclass(frozen=True)
@@ -65,9 +68,11 @@ FIELDS: dict[str, Field] = {f.key: f for f in [
     Field("gpu_busy_url", "url"),
     Field("attachment_retention_days", "int", live=False, minimum=1, maximum=3650),
     Field("personality", "longtext", allow_empty=False),
+    Field("project_personality", "longtext", allow_empty=False),
     Field("people", "longtext"),
-    # deploy changelog
+    # deploy changelog & project groups
     Field("deploy_feeds", "feeds"),
+    Field("project_issue_access", "choice", allow_empty=False),
     Field("github_token", "secret"),
     # fixed messages
     *[Field(k, "message", allow_empty=False) for k in MESSAGE_DEFAULTS],
@@ -108,6 +113,11 @@ def coerce(key: str, raw):
         if not f.allow_empty:
             raise ConfigError("This field cannot be empty.")
         return ""
+    if k == "choice":
+        val = str(raw if raw is not None else "").strip().lower()
+        if val not in ISSUE_ACCESS_CHOICES:
+            raise ConfigError(f"Invalid choice: expected one of {', '.join(ISSUE_ACCESS_CHOICES)}.")
+        return val
     if k == "feeds":
         from llmbot.deploys import feed_errors
         if bad := feed_errors(text):

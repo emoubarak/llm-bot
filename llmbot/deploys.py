@@ -201,12 +201,48 @@ def _when(iso: str, tz=None) -> str:
     return t.astimezone(tz or timezone.utc).strftime("%a %d/%m %H:%M")
 
 
+def token_for(github_token: str, repo: str) -> str:
+    """GITHUB_TOKEN is one token, or "owner=token,owner=token" (a fine-grained token covers a single owner)."""
+    raw = github_token or ""
+    if "=" not in raw:
+        return raw
+    tokens = dict(p.split("=", 1) for p in re.split(r"[,\s]+", raw) if "=" in p)
+    owner = repo.split("/", 1)[0]
+    return next((t for o, t in tokens.items() if o.lower() == owner.lower()), tokens.get("*", ""))
+
+
+def all_feed_repos(text: str) -> list[str]:
+    """Every unique repository followed in `deploy_feeds`, preserving first-seen order."""
+    out: list[str] = []
+    for f in parse_feeds(text):
+        for r in f.repos:
+            if r not in out:
+                out.append(r)
+    return out
+
+
 def repos_of(store: Store, chat_id: str) -> list[str]:
     """The repositories a Signal chat follows, as the last look resolved them (empty: none)."""
     try:
         return list(json.loads(store.get_setting("deploy_chats") or "{}").get(chat_id) or [])
     except (ValueError, AttributeError):
         return []
+
+
+def repos_for_chat(store: Store | None, settings, chat_id: str, chat_name: str | None = None) -> list[str]:
+    """Repositories linked to a Signal chat: direct match on live `deploy_feeds` first, then resolved
+    `deploy_chats` filtered by live `deploy_feeds` so removed repos drop immediately."""
+    feeds = parse_feeds(getattr(settings, "deploy_feeds", ""))
+    name_low = (chat_name or "").strip().lower()
+    for f in feeds:
+        if f.channel != "signal":
+            continue
+        if internal_id(f.chat) == chat_id or (name_low and f.chat.strip().lower() == name_low):
+            return list(f.repos)
+    if store is not None:
+        live = set(all_feed_repos(getattr(settings, "deploy_feeds", "")))
+        return [r for r in repos_of(store, chat_id) if r in live]
+    return []
 
 
 def only_invisible(files: list[dict]) -> bool:
@@ -239,19 +275,15 @@ class DeployService(ReadyHandler):
 
     def token_for(self, repo: str) -> str:
         """GITHUB_TOKEN is one token, or "owner=token,owner=token" (a fine-grained token covers a single owner)."""
-        raw = self.settings.github_token or ""
-        if "=" not in raw:
-            return raw
-        tokens = dict(p.split("=", 1) for p in re.split(r"[,\s]+", raw) if "=" in p)
-        owner = repo.split("/", 1)[0]
-        return next((t for o, t in tokens.items() if o.lower() == owner.lower()), tokens.get("*", ""))
+        return token_for(self.settings.github_token or "", repo)
 
     def _client(self, repo: str = "") -> httpx.AsyncClient:
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "signal-llm-bot",
                    "X-GitHub-Api-Version": "2022-11-28"}
         if token := self.token_for(repo):
             headers["Authorization"] = f"Bearer {token}"
-        return httpx.AsyncClient(base_url="https://api.github.com", timeout=20, headers=headers)
+        return httpx.AsyncClient(base_url="https://api.github.com", timeout=20, headers=headers,
+                                 follow_redirects=True)
 
     async def workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
         """(id, path) of the repository's active workflows, read once an hour."""

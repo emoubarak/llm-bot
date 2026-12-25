@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from llmbot import deploys
 from llmbot import runtime_config as rc
 from llmbot import faces, stats, webtools
 from types import SimpleNamespace
@@ -79,7 +80,11 @@ TOOL_INFO = {
     "remember_who": ("Remember who is who", "When someone says who somebody is (\u201cOT is Oscar\u201d), adds it to the People list of the Behavior page.", "Conversation"),
     "remember_face": ("Photos of people", "The owner sends a photo and says who it is: the bot keeps it and uses it for that person's face in images and memes. The photos go to the image model like any edited photo.", "Images"),
     "send_to_group": ("Post in a group from private", "The owner asks in private for a meme or an image about people of a group: the bot posts it in that group and answers in private, so the group does not see it coming.", "Images"),
-    "what_changed": ("What changed in prod", "In a group that follows deploys, answers \u201cwhat changed in prod this week?\u201d from the project's deploys and app releases on GitHub.", "Utilities"),
+    "what_changed": ("What changed in prod", "In a group that follows deploys, answers \u201cwhat changed in prod this week?\u201d from the project's deploys and app releases on GitHub.", "Projects"),
+    "list_issues": ("List and search issues", "Lists or searches GitHub issues in the repositories of a project group.", "Projects"),
+    "project_status": ("Project PR and CI status", "Shows open pull requests, recent failed workflows and top open issues for the group's repositories.", "Projects"),
+    "create_issue": ("Create GitHub issue", "Files a GitHub issue from a message or thread after checking for duplicates and validating labels.", "Projects"),
+    "comment_issue": ("Comment on GitHub issue", "Appends context or updates from Signal to an existing GitHub issue.", "Projects"),
     "get_spend": ("Bot cost", "Says how much the bot has cost today and over 30 days.", "Utilities"),
 }
 ALWAYS_ON = ("get_history", "Reread the history", "Finds what was said earlier in the group.", "Utilities")
@@ -246,7 +251,9 @@ class AdminService:
         }
 
     def _tools(self, s: Settings) -> list[dict]:
-        offered = {t["function"]["name"] for t in tools_for(s, OWNER_IN_PRIVATE)}
+        repos = deploys.all_feed_repos(s.deploy_feeds)
+        req = SimpleNamespace(owner=True, private=True, groups={"any": "any"}, deploy_repos=repos)
+        offered = {t["function"]["name"] for t in tools_for(s, req)}
         out = [{"name": ALWAYS_ON[0], "label": ALWAYS_ON[1], "help": ALWAYS_ON[2], "group": ALWAYS_ON[3],
                 "enabled": True, "locked": True, "reason": ""}]
         for name in rc.TOOL_SWITCHES:
@@ -258,8 +265,12 @@ class AdminService:
                     reason = "Pick an image model under Provider."
                 elif name == "send_gif":
                     reason = "The Klipy key is missing."
-                elif name == "what_changed":
+                elif name in ("what_changed", "list_issues", "project_status"):
                     reason = "Only in the groups listed under Deploy updates."
+                elif name in ("create_issue", "comment_issue"):
+                    reason = ("Issue writing is turned off under Account and groups."
+                              if s.project_issue_access == "off"
+                              else "Only in the groups listed under Deploy updates.")
                 elif name in {t["function"]["name"] for t in webtools.TOOLS} | {"make_meme"}:
                     reason = "Web tools are switched off (master switch)."
             out.append({"name": name, "label": label, "help": help_, "group": group, "enabled": wanted,

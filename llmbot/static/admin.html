@@ -91,7 +91,7 @@ input::placeholder,textarea::placeholder{color:var(--mut);opacity:.8}
 .meta button:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:2px;border-radius:4px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 
-.seg{display:inline-flex;gap:2px;background:var(--bg2);padding:2px;border-radius:10px;flex-wrap:wrap}
+.seg{display:inline-flex;gap:2px;background:var(--bg2);padding:2px;border-radius:10px;flex-wrap:wrap;justify-self:start;max-width:100%}
 .seg button{border:0;background:transparent;color:var(--fg);padding:6px 16px;border-radius:8px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
 .seg button.on{background:var(--card);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.04)}
 :root[data-theme="dark"] .seg button.on{background:#636366}
@@ -424,10 +424,12 @@ const DEF = {
   gpu_busy_url: ["GPU status address", "Where the bot asks whether the GPU is busy (answers {\"busy\": true or false}). Empty = never paused.", "http://127.0.0.1:8435/api/gpu-busy"],
   announce_startup: ["Tell the owner at startup", "A private message at every restart, with the model in use."],
   attachment_retention_days: ["Keep attachments (days)", "Images and voice notes older than this are deleted at startup."],
-  personality: ["Personality", "The bot's character, given to the model with every request. Tone, how far it goes, what it never does. Written in English works best, the bot still answers in the group's language."],
+  personality: ["Personality (fun chats)", "The bot's character in regular chats, given to the model with every request. Tone, how far it goes, what it never does. Written in English works best, the bot still answers in the group's language."],
+  project_personality: ["Project personality", "The bot's tone in Signal groups linked to a repository (Deploy updates): calm, factual, no street slang or memes."],
   people: ["Who is who", "The other names of the people in the group, one person per line, e.g. \"OZ = Nino = Oscar\". The bot adds a line itself when someone says who somebody is. Signal display names a person had before are known without writing them here."],
-  deploy_feeds: ["Deploy updates", "One group per line: the Signal group name, a colon, the GitHub repositories it follows. After every deploy (main = prod, develop = test) and every new Android or iOS app version sent to the public (release-android, release-ios workflows; internal and TestFlight builds are not told), the bot tells that group what changed, in plain words, and answers \u201cwhat changed in prod this week?\u201d there. Add \u201c(satire)\u201d at the end for a patch note in the bot's own voice.", "Team: acme/app, acme/site"],
-  github_token: ["GitHub token", "Reads the repositories above when they are private. Read access to Actions and Contents is enough (github.com \u2192 Settings \u2192 Developer settings \u2192 Fine-grained tokens). Repositories of several owners: owner=token,owner=token."],
+  deploy_feeds: ["Deploy updates and project repositories", "One group per line: the Signal group name, a colon, the GitHub repositories it follows (the first repository on a line is its primary default). Groups listed here run in project mode (sober tone, GitHub tools, no fun-group faces or memes). Add \u201c(satire)\u201d for deploy notes in the bot's voice, or \u201c(whatsapp)\u201d for WhatsApp.", "Team: acme/app, acme/site"],
+  project_issue_access: ["Who can create or comment issues", "In project groups (owner and members, owner only, or switched off)."],
+  github_token: ["GitHub token", "Reads and writes the repositories above. Read access to Actions and Contents covers deploy notes; add Issues (Read and write) and Pull requests (Read) for project tools. Repositories of several owners: owner=token,owner=token."],
   msg_loading: ["Model loading", "Posted once when a local model has not started answering after 20 seconds."],
   msg_queued: ["Waiting in line", "Posted at once when a request has 3 or more requests before it on the local model. {ahead} = how many."],
   msg_rate_limit: ["Rate limit reached", "Posted once when someone is over the hourly limit. {limit} = the limit."],
@@ -447,6 +449,7 @@ const TRY = {
   web_search: ["A search", "Premier League table"], read_page: ["A link", "https://example.com"],
   get_weather: ["A city", "Lyon, France"], get_time: ["A timezone", "Asia/Tokyo"], calculate: ["A calculation", "214.60 / 7"],
   send_gif: ["Keywords in English", "applause"], get_spend: null, generate_image: false, get_history: false, search_messages: false, member_stats: false, rank_members: false, remind: false, remember_who: false,
+  remember_face: false, send_to_group: false, what_changed: false, list_issues: false, project_status: false, create_issue: false, comment_issue: false,
   make_meme: ["Two captions separated by a comma", "Monday morning, Friday evening"],
   pick_random: ["Choices separated by commas", "pizza, sushi, burger"],
 };
@@ -572,6 +575,17 @@ function boolField(key) {
     h("div", null, h("label", { for: id, style: "font-size:14px;font-weight:600" }, label), h("div", { class: "help" }, help)),
     h("span", { class: "sw" }, h("input", { id, type: "checkbox", role: "switch", checked: !!D.values[key], onchange: e => { D.values[key] = e.target.checked; D.reset.delete(key); render(); } }), h("i"))), meta(key));
 }
+function choiceField(key, options) {
+  const [label, help] = DEF[key];
+  const cur = D.values[key];
+  return h("div", { class: "f" }, h("label", null, label),
+    h("div", { class: "seg", role: "radiogroup", "aria-label": label },
+      options.map(([val, text]) => h("button", {
+        class: cur === val ? "on" : "", type: "button", role: "radio", "aria-checked": cur === val ? "true" : "false",
+        onclick: () => { D.values[key] = val; D.reset.delete(key); render(); },
+      }, text))),
+    h("div", { class: "help" }, help), meta(key));
+}
 function secretField(key, opts = {}) {
   const [label, help] = DEF[key];
   const f = S.fields[key];
@@ -691,7 +705,7 @@ function pageTools() {
   const groups = {};
   for (const t of S.tools) (groups[t.group] = groups[t.group] || []).push(t);
   const out = [h("div", { class: "card" }, boolField("web_tools"))];
-  for (const g of ["Internet", "Images", "Conversation", "Utilities"]) { const list = groups[g] || []; out.push(h("div", { class: "tools" }, h("h4", null, g.toUpperCase()), list.map(toolRow))); }
+  for (const g of ["Projects", "Internet", "Images", "Conversation", "Utilities"]) { const list = groups[g] || []; if (list.length) out.push(h("div", { class: "tools" }, h("h4", null, g.toUpperCase()), list.map(toolRow))); }
   out.push(h("p", { class: "help" }, "A tool that is off is no longer offered to the bot, which no longer knows it exists. Trying a tool costs nothing."));
   return out;
 }
@@ -827,8 +841,8 @@ function pageAccount() {
       h("div", { class: "row" }, h("button", { class: "btn sm", type: "button", onclick: showQr }, "Link a device (QR code)"), h("button", { class: "btn sm ghost", type: "button", onclick: refreshSignal }, "Check again"))),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "Which groups it answers in, and to whom"), h("p", { class: "lead" }, "Leave empty to answer everywhere and to everyone.")),
       textField("allowed_groups"), textField("allowed_numbers")),
-    h("div", { class: "card stack" }, h("div", null, h("h3", null, "Deploy updates"), h("p", { class: "lead" }, "The groups that hear about each new version of a project.")),
-      textField("deploy_feeds"), secretField("github_token")),
+    h("div", { class: "card stack" }, h("div", null, h("h3", null, "Project groups and deploy updates"), h("p", { class: "lead" }, "Groups linked to repositories get project mode and GitHub tools.")),
+      textField("deploy_feeds"), choiceField("project_issue_access", [["members", "Members"], ["owner", "Owner only"], ["off", "Off"]]), secretField("github_token")),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "Bot identity")),
       textField("bot_name"), textField("bot_aliases"), textField("owner_number"), textField("timezone")),
   ];
@@ -842,7 +856,7 @@ function pageBehavior() {
       h("div", { class: "grid2" }, textField("context_messages"), textField("max_output_tokens")), boolField("describe_images")),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "GPU pause"), h("p", { class: "lead" }, "The bot takes a break while the GPU serves something other than a model. The two messages are in Fixed messages below.")),
       boolField("gpu_pause"), textField("gpu_busy_url")),
-    h("div", { class: "card stack" }, h("div", null, h("h3", null, "Character")), textField("personality")),
+    h("div", { class: "card stack" }, h("div", null, h("h3", null, "Character")), textField("personality"), textField("project_personality")),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "People")), textField("people")),
     h("div", { class: "card stack" }, h("div", null, h("h3", null, "Fixed messages"), h("p", { class: "lead" }, "What the bot posts by itself, not written by the model. Words in {braces} are filled in.")),
       ...Object.keys(S.fields).filter(k => k.startsWith("msg_")).map(k => textField(k))),

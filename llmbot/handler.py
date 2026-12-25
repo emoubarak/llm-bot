@@ -757,10 +757,12 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
                            + result.text).strip()
         if result.images:
             label = "gif" if all(t == "image/gif" for _, t in result.images) else "generated image"
-            await self._say(c, rec, result.text, attachments=result.images, kind=KIND_IMAGE,
-                            stored_text=f"[{label}] {result.text}".strip())
+            bot_msg = await self._say(c, rec, result.text, attachments=result.images, kind=KIND_IMAGE,
+                                      stored_text=f"[{label}] {result.text}".strip())
         else:
-            await self._say(c, rec, result.text)
+            bot_msg = await self._say(c, rec, result.text)
+        if getattr(result, "pending_saved", False) and bot_msg is not None:
+            self.store.attach_pending_issue_bot_ts(rec.chat_id, req.user_id, bot_msg.ts)
 
 
 def _fold(text: str) -> str:

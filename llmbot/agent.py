@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from llmbot import checks, deploys, faces, meaning, prompts, reminders, runtime_config, stats, webtools
+from llmbot import checks, deploys, faces, github_tools, meaning, prompts, reminders, runtime_config, stats, webtools
 from llmbot.personas import Registry
 from llmbot.config import MESSAGE_DEFAULTS, Settings, message
 from llmbot.context import fmt_time, format_message
@@ -190,7 +190,9 @@ _LONG_ASK = re.compile(
     r"\br[ée]sum|\br[ée]cap|\bsummar|\bexpliqu|\bexplain|\blistes?\b|\blist\b|\bprofiling\b|\bprofils? de\b"
     r"|d[ée]taill|\banalys|\bcompar|\bconseils\b|\badvice\b|\brecettes?\b|\brecipes?\b|\b[ée]tapes\b|\bsteps\b"
     r"|\btuto(?:s|riel)?\b|\btradui|\btranslat|\bclassement|\bclasse[rsz]?\b|\btop ?\d+|\btier ?list|\branking"
-    r"|\brank\b|\bchaque (?:membre|personne)|\bchacun\b|\beach member|\beveryone\b", re.I)
+    r"|\brank\b|\bchaque (?:membre|personne)|\bchacun\b|\beach member|\beveryone\b"
+    r"|\btickets?\b|\bissues?\b|\bbugs?\b|\bprs?\b|\bpull requests?\b|\bstatut\b|\bstatus\b|\bworkflows?\b"
+    r"|\bbacklog\b|\bdoublons?\b", re.I)
 _MEDIUM_ASK = re.compile(
     r"\broast|\bclash|\bblagues?\b|\bjokes?\b|\bimite|\bimitate|\bparle[rsz]?\b.{0,15}\bcomme\b|\btalk like"
     r"|\bpo[èe]mes?\b|\bpoems?\b|\bchansons?\b|\bsongs?\b|\bhistoire\b|\bstory\b|\bavis\b|\bopinion"
@@ -206,7 +208,8 @@ _WHO_IS_MOST = re.compile(r"\bqui (?:est|serait|sera) (?:le|la) plus\b|\bc.?est 
                           re.I)
 _SENTENCE_END = re.compile(r"[.!?…](?=\s|$)|\n")
 # tools whose answer is a summary or a read: the reply may be long; a web lookup or member ranking: at least medium
-_LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats", "what_changed"}
+_LONG_TOOLS = {"get_history", "search_messages", "read_page", "member_stats", "what_changed",
+               "list_issues", "project_status", "create_issue", "comment_issue"}
 _MEDIUM_TOOLS = {"web_search", "rank_members"}
 
 
@@ -438,15 +441,31 @@ WEB_TOOL_HINTS = [
 ]
 
 
+def is_project_req(req: "AgentRequest | None") -> bool:
+    """True for a Signal group linked to at least one project repository (not private DM, not fun groups)."""
+    return bool(getattr(req, "deploy_repos", None)) and not bool(getattr(req, "private", False))
+
+
+def issue_write_allowed(settings: Settings, req: "AgentRequest | None") -> bool:
+    access = getattr(settings, "project_issue_access", "members")
+    if access == "off":
+        return False
+    if access == "owner" and not bool(getattr(req, "owner", False)):
+        return False
+    return True
+
+
 def tools_for(settings: Settings, req: "AgentRequest | None" = None) -> list[dict]:
-    """The tools the model is offered, given what this bot can actually do. The owner's tools (photos of people,
-    posting in a group from private) only in a request of the owner."""
+    """The tools the model is offered, given what this bot can actually do. Project groups keep practical
+    tools only (no memes, GIFs, member trait rankings or personal face photos) and gain GitHub project tools."""
+    project = is_project_req(req)
+    has_repos = bool(getattr(req, "deploy_repos", None))
     tools = [GET_HISTORY_TOOL]
     if settings.tool_enabled("search_messages"):
         tools.append(SEARCH_MESSAGES_TOOL)
     if settings.tool_enabled("member_stats"):
         tools.append(MEMBER_STATS_TOOL)
-    if settings.embed_model and settings.tool_enabled("rank_members"):
+    if not project and settings.embed_model and settings.tool_enabled("rank_members"):
         tools.append(RANK_MEMBERS_TOOL)
     if settings.tool_enabled("remind"):
         tools.extend([REMIND_TOOL, LIST_REMINDERS_TOOL])
@@ -456,16 +475,26 @@ def tools_for(settings: Settings, req: "AgentRequest | None" = None) -> list[dic
         tools.append(GENERATE_IMAGE_TOOL)
     if settings.tool_enabled("get_spend"):
         tools.append(GET_SPEND_TOOL)
-    if getattr(req, "deploy_repos", None) and settings.tool_enabled("what_changed"):
-        tools.append(WHAT_CHANGED_TOOL)
+    if has_repos:
+        if settings.tool_enabled("what_changed"):
+            tools.append(WHAT_CHANGED_TOOL)
+        if settings.tool_enabled("list_issues"):
+            tools.append(github_tools.LIST_ISSUES_TOOL)
+        if settings.tool_enabled("project_status"):
+            tools.append(github_tools.PROJECT_STATUS_TOOL)
+        if issue_write_allowed(settings, req):
+            if settings.tool_enabled("create_issue"):
+                tools.append(github_tools.CREATE_ISSUE_TOOL)
+            if settings.tool_enabled("comment_issue"):
+                tools.append(github_tools.COMMENT_ISSUE_TOOL)
     if settings.web_tools:
         tools.extend(t for t in webtools.TOOLS if settings.tool_enabled(t["function"]["name"]))
-    if settings.gifs_enabled:
+    if not project and settings.gifs_enabled:
         tools.append(webtools.SEND_GIF_TOOL)
-    if settings.memes_enabled:
+    if not project and settings.memes_enabled:
         tools.append(webtools.MAKE_MEME_TOOL)
     owner = bool(getattr(req, "owner", False))
-    if settings.images_enabled and owner and settings.tool_enabled("remember_face"):
+    if not project and settings.images_enabled and owner and settings.tool_enabled("remember_face"):
         tools.append(REMEMBER_FACE_TOOL)
     if owner and getattr(req, "private", False) and getattr(req, "groups", None) and settings.tool_enabled("send_to_group"):
         tools.append(SEND_TO_GROUP_TOOL)
@@ -488,6 +517,7 @@ class AgentResult:
     send_to: str | None = None   # a group to post this reply's images in, instead of here (send_to_group)
     send_to_name: str = ""
     group_text: str = ""
+    pending_saved: bool = False  # a pending issue draft was saved and waits for the reply's bot message ts
 
 
 @dataclass
@@ -524,14 +554,19 @@ class Agent:
     def _system(self, req: AgentRequest) -> str:
         s = self.settings
         now = datetime.now(self.tz)
+        project = is_project_req(req)
+        offered = tools_for(s, req)
+        offered_names = {t["function"]["name"] for t in offered}
         personas = ""
-        if self.registry.personas:
+        if not project and self.registry.personas:
             personas = "\n\nCharacters or styles you may be asked to adopt (follow the instruction):\n" + "\n".join(
                 f"- {c.name} : {c.prompt.replace(chr(10), ' ')[:300]}" for c in self.registry.personas)
         where = f' in the group "{req.chat_name}"' if req.chat_name else " in private"
         can: list[str] = [
             '- summarize the conversation (a period, the last N messages, "since yesterday"): the latest messages '
             "are provided below, call get_history if you need more or older ones;",
+            "- answer questions, analyze an exchange, help track and move the project forward;"
+            if project else
             "- answer a question, explain, give an opinion, analyze an exchange, roast someone (in the tone "
             "the group uses between friends, no apology and no lecture), argue a debate pro/con, "
             "speak in a character's voice;",
@@ -541,7 +576,7 @@ class Agent:
                 "- create an image with generate_image, or edit/combine conversation images by passing "
                 "their identifiers (img1, img2…) as references: a single generation per request unless "
                 "several are explicitly asked for;")
-        if s.images_enabled:
+        if s.images_enabled and not project:
             with_photo = self._faces_note() if self.store else ""
             if with_photo:
                 can.append(f"- People with a photo: {with_photo}. An image or a meme of one of them: generate_image "
@@ -551,15 +586,30 @@ class Agent:
             if getattr(req, "owner", False) and s.tool_enabled("remember_face"):
                 can.append("- remember_face when the owner sends a photo of someone and says who it is (\"c'est "
                            "Karim\", \"voilà Lea\"), forget=true when asked to drop it; then confirm in a few words;")
-        if SEND_TO_GROUP_TOOL in tools_for(s, req):
+        if "send_to_group" in offered_names:
             can.append("- send_to_group: here in private, an image or a meme the owner asks about people of a group "
                        "goes to that group, to keep the surprise: generate it, then call send_to_group, unless the "
                        "owner asks to see it here first. Also when the owner says to post something in a group. "
                        "Your reply here: a few words saying where it went;")
-        if WHAT_CHANGED_TOOL in tools_for(s, req):
-            can.append("- what_changed for what was put online on this group's projects (" + ", ".join(req.deploy_repos)
+        repos = getattr(req, "deploy_repos", None) or []
+        if "what_changed" in offered_names:
+            can.append("- what_changed for what was put online on this group's projects (" + ", ".join(repos)
                        + ") over a period: call it for any question about what changed, was deployed or is new, and "
                        "answer only from what it returns, in plain words for the people who use the product;")
+        if repos and offered_names & {"list_issues", "project_status", "create_issue", "comment_issue"}:
+            default_note = (f" (primary default: {repos[0]})" if len(repos) > 1 and not getattr(req, "private", False)
+                            else "")
+            can.append(f"- GitHub repositories for this chat: {', '.join(repos)}{default_note}.")
+        if "list_issues" in offered_names:
+            can.append("- list_issues to list or search GitHub issues (open, closed or all);")
+        if "project_status" in offered_names:
+            can.append("- project_status for open pull requests, recent CI failures and top open issues;")
+        if "create_issue" in offered_names:
+            can.append("- create_issue to file a GitHub issue from the conversation or [TARGET] message (the tool "
+                       "checks duplicates automatically and pauses for confirmation if a close issue exists or the "
+                       "repository is ambiguous; always include visible details/errors from any image in `body`);")
+        if "comment_issue" in offered_names:
+            can.append("- comment_issue to add details or context to an existing GitHub issue;")
         if s.transcription_enabled:
             can.append("- voice notes are already transcribed (🎤 lines): if asked what a voice note says, quote it;")
         else:
@@ -580,7 +630,7 @@ class Agent:
                        "(author) (get_history only reads the latest messages);")
         if s.tool_enabled("member_stats"):
             can.append("- member_stats to count what each member writes (their messages, words, expressions, laughs);")
-        if s.embed_model and s.tool_enabled("rank_members"):
+        if "rank_members" in offered_names:
             can.append("- rank_members for \"who is the most X\" in the group, by what their messages mean;")
         if s.tool_enabled("remember_who"):
             can.append("- remember_who when a message says who somebody is (\"X c'est Y\", a first name, a nickname), "
@@ -593,10 +643,10 @@ class Agent:
             if lookups:
                 can.append("- look things up: " + ", ".join(lookups) +
                            ". If a tool fails, say you could not look it up;")
-        if s.gifs_enabled:
+        if "send_gif" in offered_names:
             can.append("- send_gif to react with an animated GIF when it says it better than words (rarely, "
                        "never for a serious subject, never instead of what was asked; a single one per reply);")
-        if s.memes_enabled:
+        if "make_meme" in offered_names:
             can.append("- make_meme to answer with a meme: a classic template, the subject of the request copied "
                        "from the request itself (never a name, an object or a joke picked up earlier), and the "
                        "captions about that subject in the language of the request; one per reply, when someone "
@@ -604,12 +654,21 @@ class Agent:
                        "answer that was asked for;")
         can.append(("- get_spend for the cost. " if s.tool_enabled("get_spend") else "- ") +
                    "Your model, only the owner changes it: if asked to change it, say it is not your call.")
-        rules = Agent._tool_rules(s)
-        return (
+        rules = Agent._tool_rules(s, offered_names)
+        personality = (getattr(s, "project_personality", "") or prompts.PROJECT_PERSONALITY) if project else (
+            s.personality or prompts.PERSONALITY)
+        closing_rules = prompts.PROJECT_RULES.strip() if project else prompts.COMMON_RULES.strip()
+        intro = (
+            f"You are {s.bot_name}, an engineering assistant{where} on Signal. People address you by calling your name, "
+            "by mentioning you, by replying to one of your messages or in private. Follow the request accurately.\n"
+            if project else
             f"You are {s.bot_name}, a participant{where} on Signal. People address you by calling your name, "
             "by mentioning you, by replying to one of your messages or in private. You understand the request in "
             "natural language and you do exactly what is asked, without asking for confirmation when it is clear.\n"
-            + "\n" + (s.personality or prompts.PERSONALITY).strip() + "\n\n"
+        )
+        return (
+            intro
+            + "\n" + personality.strip() + "\n\n"
             "What you can do:\n"
             + "\n".join(can) + "\n\n"
             + (("Tool rules, always followed:\n" + "\n".join(rules) + "\n\n") if rules else "")
@@ -619,7 +678,7 @@ class Agent:
             + SILENCE + " only if people talk about you in the third person without addressing you "
             f'("{s.bot_name} crashed yesterday").\n'
             + ("When you generate an image, your final text is a short caption, or nothing.\n" if s.images_enabled else "")
-            + prompts.COMMON_RULES.strip()
+            + closing_rules
             + personas
             + self._who_is_who(req)
             + f"\n\nNow: {now.strftime('%A %d/%m/%Y %H:%M')} ({s.timezone})."
@@ -627,30 +686,34 @@ class Agent:
         )
 
     @staticmethod
-    def _tool_rules(s) -> list[str]:
+    def _tool_rules(s, offered_names: set[str] | None = None) -> list[str]:
         """Imperatives for the cases a small model answers from memory instead of calling the tool (measured on
         Qwen3.5 4B: 11 of 18 tool scenes triggered without these, 15 with). Only for tools that are switched on."""
+        on = (lambda n: n in offered_names) if offered_names is not None else s.tool_enabled
         rules = []
-        if s.web_tools and s.tool_enabled("web_search"):
+        if s.web_tools and on("web_search"):
             rules.append("- A question about anything current or that you cannot know for certain (a ranking, a score, a "
                          "price, news, the latest version of something): call web_search FIRST, then answer from what it "
                          "returned. Never answer such a question from memory.")
-        if s.web_tools and s.tool_enabled("calculate"):
+        if s.web_tools and on("calculate"):
             rules.append("- Any arithmetic, even simple (splitting a bill, a discount): call calculate.")
         recall = "call get_history" + ("; to find a past message by topic: call search_messages"
-                                       if s.tool_enabled("search_messages") else "")
+                                       if on("search_messages") else "")
         rules.append(f"- A request to recap, summarize or recall what was said: {recall}.")
-        if s.tool_enabled("member_stats"):
+        if on("member_stats"):
             rules.append("- Who talks most, someone's most used words or expressions, how many messages: call "
                          "member_stats and answer only with words and numbers it returned. Never count or guess "
                          "yourself, never claim you reread or checked anything a tool did not return.")
-        if s.embed_model and s.tool_enabled("rank_members"):
+        if s.embed_model and on("rank_members"):
             rules.append("- Who is the most X, who would most likely do X (a trait, a habit, a vibe, not a count): call "
                          "rank_members with X, then decide from what the quoted messages MEAN, with one or two of them "
                          "as proof. Mocking or joking about X is not being X. Never pick someone because they write "
                          "the most or say a word most often, and never use member_stats for it.")
-        if s.web_tools and s.tool_enabled("read_page"):
+        if s.web_tools and on("read_page"):
             rules.append("- A link in the conversation to read or summarize: call read_page.")
+        if on("list_issues") or on("create_issue") or on("project_status"):
+            rules.append("- Never invent GitHub issue numbers, URLs, PR statuses or workflow outcomes: always call "
+                         "list_issues, project_status, create_issue or comment_issue first and quote only what the tool returned.")
         return rules
 
     def _canonical_names(self, chat_id: str) -> dict[str, str]:
@@ -772,7 +835,7 @@ class Agent:
                         "call generate_image now, never fake an image in text")
             return ("never write [generated image] or [gif] as plain text: either answer normally in plain text "
                     "or call generate_image if an image was asked for")
-        if checks.backed_down(text, asked.text):
+        if not is_project_req(req) and checks.backed_down(text, asked.text):
             return ("someone talked trash to you and you apologized or backed down: never apologize or submit to "
                     "an insult, clap back sharp, punchy and personal")
         want, got = checks.language(asked.text), checks.language(text)
@@ -796,7 +859,7 @@ class Agent:
                     f"{author}, the person writing to you right now: speak to them directly as \"tu\"")
         # a reply to the bot goes on with its subject, a summary or a profile retells what was said: their words
         # are the request's
-        if len(req.thread) > 1 or _LONG_ASK.search(asked.text) or _REWORK.search(asked.text) \
+        if is_project_req(req) or len(req.thread) > 1 or _LONG_ASK.search(asked.text) or _REWORK.search(asked.text) \
                 or checks.limit_request(asked.text)[0] is not None:
             return None
         own = [m.text for m in self.store.recent(req.chat_id, 80, before_ts=asked.ts) if self._own(m) and m.text][-10:]
@@ -1021,7 +1084,7 @@ class Agent:
             if extra:
                 details.append(f"also called: {', '.join(extra)}")
             members.append(f"- {current}" + (f" ({'; '.join(details)})" if details else ""))
-        unmatched = [l for i, l in enumerate(note_lines) if i not in matched_lines]
+        unmatched = [] if is_project_req(req) else [l for i, l in enumerate(note_lines) if i not in matched_lines]
         if not members and not unmatched:
             return ""
         out = "\n\nWho is who. People call each other by display names, first names and nicknames: each line below " \
@@ -1170,7 +1233,7 @@ class Agent:
     # ── tools ───────────────────────────────────────────────────────────────
 
     async def _run_tool(self, name: str, args: dict, req: AgentRequest, images: dict[str, dict],
-                        result: AgentResult) -> str:
+                        result: AgentResult, tools_used: set[str] | None = None) -> str:
         if name != "get_history" and not self.settings.tool_enabled(name):
             return "This tool is switched off."
         if name == "get_history":
@@ -1223,14 +1286,15 @@ class Agent:
             if result.ask_who:
                 return (f"Refused: ask the owner who {result.ask_who} is first, in one short question, and generate "
                         "nothing in this reply.")
-            wanted = args.get("people") or []
+            wanted = [] if is_project_req(req) else (args.get("people") or [])
             if isinstance(wanted, str):
                 wanted = [wanted]
             asked_text = " ".join(m.text for m in req.thread if not self._own(m)) if req.thread else ""
             # everyone the request names who has a photo gets their face, even when the model leaves them out
-            for named in self._named_with_photo(asked_text) if self.store and asked_text else []:
-                if not any(self._resolve(str(w))[0] == self._resolve(named)[0] for w in wanted):
-                    wanted.append(named)
+            if not is_project_req(req):
+                for named in self._named_with_photo(asked_text) if self.store and asked_text else []:
+                    if not any(self._resolve(str(w))[0] == self._resolve(named)[0] for w in wanted):
+                        wanted.append(named)
             # only the faces of people the request names: asked for "Boukantar", unknown, the local model put the
             # owner's face on him (2026-12-04)
             who: list[str] = []      # labels for the image model: the name the request uses, then the display name
@@ -1507,12 +1571,241 @@ class Agent:
                 self._deploys = deploys.DeployService(self.store, self.settings, self.llm)
             return await self._deploys.report(req.deploy_repos, hours, env=env, tz=self.tz)
 
+        if name == "list_issues":
+            if not req.deploy_repos:
+                return "This chat follows no project."
+            return await github_tools.list_issues(
+                self.settings.github_token, req.deploy_repos,
+                repo_arg=str(args.get("repo") or ""),
+                state=str(args.get("state") or "open"),
+                query=str(args.get("query") or ""),
+                limit=int(args.get("limit") or 10),
+            )
+
+        if name == "project_status":
+            if not req.deploy_repos:
+                return "This chat follows no project."
+            return await github_tools.project_status(
+                self.settings.github_token, req.deploy_repos,
+                repo_arg=str(args.get("repo") or ""),
+            )
+
+        if name == "create_issue":
+            return await self._tool_create_issue(args, req, result, tools_used or set())
+
+        if name == "comment_issue":
+            return await self._tool_comment_issue(args, req, result, tools_used or set())
+
         if self.settings.web_tools:
             out = await webtools.run(name, args, self.tz)
             if out is not None:
                 return out
 
         return f"Unknown tool: {name}"
+
+    def _embedder(self):
+        if not self.settings.embed_model:
+            return None
+        own = self.settings.embed_base_url or self.settings.local_base_url
+        return meaning.Embedder(own or self.settings.chat_url, self.settings.embed_model,
+                                "" if own else self.settings.chat_key)
+
+    async def _tool_create_issue(self, args: dict, req: AgentRequest, result: AgentResult,
+                                 tools_used: set[str]) -> str:
+        if not req.deploy_repos:
+            return "This chat follows no project."
+        if not issue_write_allowed(self.settings, req):
+            return "Refused: creating issues is disabled or restricted to the owner in this chat."
+        title = " ".join(str(args.get("title") or "").split())[:200]
+        body = str(args.get("body") or "").strip()
+        if not title or not body:
+            return "Both `title` and `body` are required."
+        asked_text = " ".join(
+            part for part in (
+                *(m.text for m in req.thread if not self._own(m)),
+                req.quoted.text if req.quoted else "",
+            ) if part
+        )
+        repo, err = github_tools.resolve_repo(
+            str(args.get("repo") or ""), req.deploy_repos,
+            request_text=asked_text, allow_default=not req.private,
+        )
+        if err:
+            return err
+        labels = [str(x).strip() for x in (args.get("labels") or []) if str(x).strip()]
+        asker = req.thread[-1].author_name if req.thread else "Unknown"
+        quoted_author = req.quoted.author_name if (req.quoted and not self._own(req.quoted)) else ""
+        author = f"{asker} (from {quoted_author})" if (quoted_author and quoted_author != asker) else asker
+        if "reported in signal by" not in body.lower():
+            body = f"{body}\n\n_Reported in Signal by {author}_"
+        has_images = bool(
+            (req.quoted and req.quoted.images())
+            or any(m.images() for m in req.thread if not self._own(m))
+        )
+        if has_images and "screenshot shared in signal" not in body.lower():
+            body += "\n_Screenshot shared in Signal (image not uploaded via GitHub API)._"
+
+        force = bool(args.get("force"))
+        if "read_page" in tools_used and not force:
+            if self.store:
+                self.store.set_pending_issue(
+                    req.chat_id, req.user_id,
+                    {"kind": "create", "repo": repo, "title": title, "body": body, "labels": labels, "duplicates": []},
+                    int(time.time() * 1000) + github_tools.PENDING_TTL_MS,
+                )
+                result.pending_saved = True
+            return (f"NOT CREATED YET (a web page was read in this turn). Pending draft saved for {repo}: "
+                    f"\"{title}\". Ask the user to reply 'go' to create it or 'annule'.")
+
+        if not force:
+            try:
+                async with github_tools.client_for(self.settings.github_token, repo) as gh:
+                    dups = await github_tools.find_similar_issues(
+                        gh, repo, title, body, embedder=self._embedder(),
+                    )
+            except github_tools.GitHubError as e:
+                return str(e)
+            except Exception as e:
+                return f"Could not check existing issues on {repo}: {type(e).__name__}: {e}"
+            if any(d["duplicate"] for d in dups):
+                if self.store:
+                    self.store.set_pending_issue(
+                        req.chat_id, req.user_id,
+                        {"kind": "create", "repo": repo, "title": title, "body": body, "labels": labels,
+                         "duplicates": dups},
+                        int(time.time() * 1000) + github_tools.PENDING_TTL_MS,
+                    )
+                    result.pending_saved = True
+                shown = "\n".join(f"- #{d['number']} [{d['state']}] {d['title']} ({d['url']})" for d in dups)
+                top = next(d["number"] for d in dups if d["duplicate"])
+                return (f"NOT CREATED YET (possible duplicate found in {repo}). Draft saved.\nClosest issues:\n"
+                        f"{shown}\nShow this to the user and ask if they want to reply 'go' (create anyway), "
+                        f"'comment' (add to #{top}), or 'annule'.")
+
+        try:
+            created = await github_tools.create_github_issue(
+                self.settings.github_token, repo, title, body, labels,
+            )
+        except github_tools.GitHubError as e:
+            return str(e)
+        if self.store:
+            self.store.clear_pending_issue(req.chat_id, req.user_id)
+        return f"Created {created['repo']}#{created['number']}: {created['url']}\nTitle: {created['title']}"
+
+    async def _tool_comment_issue(self, args: dict, req: AgentRequest, result: AgentResult,
+                                  tools_used: set[str]) -> str:
+        if not req.deploy_repos:
+            return "This chat follows no project."
+        if not issue_write_allowed(self.settings, req):
+            return "Refused: commenting on issues is disabled or restricted to the owner in this chat."
+        try:
+            issue_number = int(args.get("issue_number") or 0)
+        except (TypeError, ValueError):
+            issue_number = 0
+        comment = str(args.get("comment") or "").strip()
+        if issue_number <= 0 or not comment:
+            return "Both `issue_number` (> 0) and `comment` are required."
+        asked_text = " ".join(
+            part for part in (
+                *(m.text for m in req.thread if not self._own(m)),
+                req.quoted.text if req.quoted else "",
+            ) if part
+        )
+        repo, err = github_tools.resolve_repo(
+            str(args.get("repo") or ""), req.deploy_repos,
+            request_text=asked_text, allow_default=not req.private,
+        )
+        if err:
+            return err
+        if "read_page" in tools_used:
+            return "Refused: a web page was read in this turn; ask the user to ask again without reading external pages."
+        author = req.thread[-1].author_name if req.thread else "Unknown"
+        full_comment = f"{comment}\n\n_Added from Signal by {author}_"
+        try:
+            res = await github_tools.comment_github_issue(
+                self.settings.github_token, repo, issue_number, full_comment,
+            )
+        except github_tools.GitHubError as e:
+            return str(e)
+        return f"Commented on {res['repo']}#{res['number']}: {res['url']}"
+
+    async def _maybe_handle_pending_issue(self, req: AgentRequest, asked: StoredMessage | None,
+                                          chat_model: str) -> AgentResult | None:
+        """Handle a deterministic reply ('go', 'annule', 'comment', or a repo name) to a pending issue draft."""
+        if not (self.store and req.deploy_repos and asked and issue_write_allowed(self.settings, req)):
+            return None
+        pending = self.store.get_pending_issue(
+            req.chat_id, req.user_id, int(time.time() * 1000),
+            reply_to_ts=req.quoted.ts if req.quoted else None,
+        )
+        if pending is None:
+            return None
+        action = github_tools.parse_pending_action(
+            asked.text, [self.settings.bot_name, *self.settings.bot_aliases], req.deploy_repos,
+        )
+        if action is None:
+            return None
+        kind, value = action
+        owner_uid = pending.get("_owner_user_id") or req.user_id
+        if kind == "cancel":
+            self.store.clear_pending_issue(req.chat_id, owner_uid)
+            return AgentResult(text="Brouillon annulé.", chat_model=chat_model)
+        if kind == "confirm":
+            try:
+                created = await github_tools.create_github_issue(
+                    self.settings.github_token, pending["repo"], pending["title"],
+                    pending["body"], pending.get("labels"),
+                )
+            except github_tools.GitHubError as e:
+                return AgentResult(text=str(e), chat_model=chat_model)
+            self.store.clear_pending_issue(req.chat_id, owner_uid)
+            return AgentResult(text=f"Ticket créé : {created['repo']}#{created['number']} ({created['url']})",
+                               chat_model=chat_model)
+        if kind == "comment":
+            dups = pending.get("duplicates") or []
+            num = value or (dups[0]["number"] if dups else None)
+            if not num:
+                return AgentResult(text="Précise le numéro du ticket à commenter (ex. commente #42).", chat_model=chat_model)
+            try:
+                res = await github_tools.comment_github_issue(
+                    self.settings.github_token, pending["repo"], int(num), pending["body"],
+                )
+            except github_tools.GitHubError as e:
+                return AgentResult(text=str(e), chat_model=chat_model)
+            self.store.clear_pending_issue(req.chat_id, owner_uid)
+            return AgentResult(text=f"Commentaire ajouté sur {res['repo']}#{res['number']} ({res['url']})",
+                               chat_model=chat_model)
+        if kind == "switch_repo":
+            new_repo = str(value)
+            try:
+                async with github_tools.client_for(self.settings.github_token, new_repo) as gh:
+                    dups = await github_tools.find_similar_issues(
+                        gh, new_repo, pending["title"], pending["body"], embedder=self._embedder(),
+                    )
+            except github_tools.GitHubError as e:
+                return AgentResult(text=str(e), chat_model=chat_model)
+            if any(d["duplicate"] for d in dups):
+                self.store.set_pending_issue(
+                    req.chat_id, owner_uid,
+                    {**pending, "repo": new_repo, "duplicates": dups},
+                    int(time.time() * 1000) + github_tools.PENDING_TTL_MS,
+                )
+                shown = "\n".join(f"- #{d['number']} [{d['state']}] {d['title']} ({d['url']})" for d in dups)
+                return AgentResult(
+                    text=f"Doublon proche dans {new_repo} :\n{shown}\nRéponds \"go\" pour créer quand même, \"commente\" ou \"annule\".",
+                    chat_model=chat_model, pending_saved=True,
+                )
+            try:
+                created = await github_tools.create_github_issue(
+                    self.settings.github_token, new_repo, pending["title"],
+                    pending["body"], pending.get("labels"),
+                )
+            except github_tools.GitHubError as e:
+                return AgentResult(text=str(e), chat_model=chat_model)
+            self.store.clear_pending_issue(req.chat_id, owner_uid)
+            return AgentResult(text=f"Ticket créé : {created['repo']}#{created['number']} ({created['url']})",
+                               chat_model=chat_model)
+        return None
 
     # ── main loop ───────────────────────────────────────────────────────────
 
@@ -1532,10 +1825,15 @@ class Agent:
         return text
 
     async def run(self, req: AgentRequest, *, chat_model: str) -> AgentResult:
-        if self.store and not req.deploy_repos:
-            req.deploy_repos = deploys.repos_of(self.store, req.chat_id)
+        if not req.deploy_repos:
+            if req.owner and req.private:
+                req.deploy_repos = deploys.all_feed_repos(self.settings.deploy_feeds)
+            else:
+                req.deploy_repos = deploys.repos_for_chat(self.store, self.settings, req.chat_id, req.chat_name)
         images: dict[str, dict] = {}
         asked = req.thread[-1] if req.thread else None
+        if quick := await self._maybe_handle_pending_issue(req, asked, chat_model):
+            return quick
         cls = length_class(asked.text if asked else "", with_image=bool(
             (asked and asked.images()) or (req.quoted and req.quoted.images())))
         messages = self._build_messages(req, images, budget=BUDGETS[cls])
@@ -1566,10 +1864,11 @@ class Agent:
         announced = cls  # the class whose word count the model was given
         draft = ""       # a too long answer sent back for a shorter version
 
-        for round_no in range(MAX_ROUNDS):
+        max_rounds = 7 if req.deploy_repos else MAX_ROUNDS
+        for round_no in range(max_rounds):
             now_cls = class_after_tools(cls, used)
             # no retry on the last round: the loop would end on it and its answer go out unchecked
-            can_retry = not retried and round_no < MAX_ROUNDS - 1
+            can_retry = not retried and round_no < max_rounds - 1
             reply = await self._chat(model=chat_model, messages=messages, temperature=0.7,
                                         max_tokens=min(self.settings.max_output_tokens, TOKEN_CAPS[now_cls]),
                                         tools=offered)
@@ -1605,7 +1904,7 @@ class Agent:
                     or (replying_to_image and _IMAGE_REWORK.search(stats._fold(asked.text))
                         and _IMAGE_PROMISE.search(stats._fold(reply.text)))
                 )
-                if (not fault and not image_nudged and round_no < MAX_ROUNDS - 1 and wants_image
+                if (not fault and not image_nudged and round_no < max_rounds - 1 and wants_image
                         and self.settings.images_enabled
                         and not result.images and not result.ask_who and not used & {"generate_image", "make_meme"}):
                     # "génère un meme de …" answered "on vient de générer un truc" with nothing made (2026-12-04)
@@ -1642,7 +1941,7 @@ class Agent:
                 logger.info("tool %s %s", fn.get("name"), json.dumps(args, ensure_ascii=False)[:200])
                 used.add(str(fn.get("name")))
                 try:
-                    output = await self._run_tool(str(fn.get("name")), args, req, images, result)
+                    output = await self._run_tool(str(fn.get("name")), args, req, images, result, used)
                 except (ValueError, TypeError, KeyError) as e:
                     if fn.get("name") == "generate_image":  # paid: an error after the call must not invite a retry
                         raise

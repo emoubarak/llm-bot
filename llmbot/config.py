@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from llmbot.openrouter import BASE_URL as OPENROUTER_URL
-from llmbot.prompts import PERSONALITY
+from llmbot.prompts import PERSONALITY, PROJECT_PERSONALITY
 
 
 def _list(value: str | None) -> list[str]:
@@ -151,9 +151,12 @@ class Settings:
     embed_base_url: str = ""
     changelog_chats: list[str] = field(default_factory=list)
     # Deploy changelog: "Group: owner/repo, owner/repo (satire)" per line (llmbot/deploys.py), and the GitHub token
-    # that reads those repositories (private ones need it; read access to Actions and Contents is enough).
+    # that reads those repositories (private ones need it; Actions+Contents read, plus Issues R/W and PRs read for project tools).
     deploy_feeds: str = ""
     github_token: str = ""
+    # Project group behaviour (groups listed in deploy_feeds): tone and who may create/comment GitHub issues.
+    project_personality: str = PROJECT_PERSONALITY.strip()
+    project_issue_access: str = "members"  # members | owner | off
 
     # Pause while the GPU serves something other than a model (llmbot/gpu_pause.py): the address that says so
     # ({"busy": true|false}); empty = never paused.
@@ -283,6 +286,7 @@ class Settings:
             changelog_chats=_list(e.get("CHANGELOG_CHATS")),
             deploy_feeds="\n".join(x.strip() for x in (e.get("DEPLOY_FEEDS") or "").split(";") if x.strip()),
             github_token=(e.get("GITHUB_TOKEN") or "").strip(),
+            project_issue_access=(e.get("PROJECT_ISSUE_ACCESS") or cls.project_issue_access).strip().lower() or "members",
             allowed_numbers=_list(e.get("ALLOWED_NUMBERS")),
             owner_number=(e.get("OWNER_NUMBER") or "").strip(),
             rate_limit_per_hour=int(e.get("RATE_LIMIT_PER_HOUR") or cls.rate_limit_per_hour),
