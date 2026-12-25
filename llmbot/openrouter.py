@@ -45,6 +45,7 @@ LOCAL_RETRY_PAUSE = 5.0
 # nobody waits for (an image description). Unset: band 0, in the order of the call.
 BAND_ANSWER, BAND_BACKGROUND = 0, 1
 _order = itertools.count()
+_monotonic = time.monotonic
 turn_priority: ContextVar[tuple[int, int] | None] = ContextVar("turn_priority", default=None)
 chat_fallback: ContextVar[bool] = ContextVar("chat_fallback", default=False)
 
@@ -273,7 +274,7 @@ class OpenRouter:
     @property
     def local_in_cooldown(self) -> bool:
         """True while a recent local chat failure routes fallback-enabled calls straight to OpenRouter."""
-        return bool(self.local and self._fallback and self.fallback_model and time.monotonic() < self._local_down_until)
+        return bool(self.local and self._fallback and self.fallback_model and _monotonic() < self._local_down_until)
 
     async def _post_local(self, payload: dict, deadline: float, *, retry_503: bool = True) -> dict:
         """A local chat call, once after a 503 (the server is starting, not failing)."""
@@ -507,7 +508,7 @@ class OpenRouter:
                     body = await self._post("/chat/completions", payload, CHAT_DEADLINE)
             except OpenRouterError as e:
                 if can_fallback and self._is_unavailable_error(e):
-                    self._local_down_until = time.monotonic() + LOCAL_COOLDOWN_SECONDS
+                    self._local_down_until = _monotonic() + LOCAL_COOLDOWN_SECONDS
                     logger.warning("local model %s unavailable (%s): falling back to OpenRouter %s for %.0f s",
                                    active_model, e, self.fallback_model, LOCAL_COOLDOWN_SECONDS)
                     used_fallback = True

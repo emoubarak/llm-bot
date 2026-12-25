@@ -272,7 +272,7 @@ async def test_slow_local_fails_over_fast_and_cooldown_skips_local_until_expiry(
     monkeypatch.setattr(openrouter, "LOCAL_FALLBACK_DEADLINE", 0.05)
     monkeypatch.setattr(openrouter, "LOCAL_COOLDOWN_SECONDS", 60.0)
     now = [1000.0]
-    monkeypatch.setattr(openrouter.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(openrouter, "_monotonic", lambda: now[0])
 
     local_calls = 0
     local_healthy = False
