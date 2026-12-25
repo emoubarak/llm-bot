@@ -8,7 +8,6 @@ import re
 import time
 import unicodedata
 from collections import defaultdict
-from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -762,7 +761,9 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
         else:
             bot_msg = await self._say(c, rec, result.text)
         if getattr(result, "pending_saved", False) and bot_msg is not None:
-            self.store.attach_pending_issue_bot_ts(rec.chat_id, req.user_id, bot_msg.ts)
+            self.store.attach_pending_issue_bot_ts(
+                rec.chat_id, getattr(result, "pending_owner_id", "") or req.user_id, bot_msg.ts,
+            )
 
 
 def _fold(text: str) -> str:

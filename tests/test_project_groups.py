@@ -112,6 +112,7 @@ def test_resolve_repo_rules():
     assert github_tools.resolve_repo("EMM/app-site", repos) == ("EMM/app-site", None)
     assert github_tools.resolve_repo("", repos, request_text="bug on app-site") == ("EMM/app-site", None)
     assert github_tools.resolve_repo("app", repos, request_text="fix app-site")[0] is None
+    assert github_tools.resolve_repo("app", repos, request_text="fix app and app-site")[0] is None
     assert github_tools.resolve_repo("other/repo", repos)[0] is None
     assert github_tools.resolve_repo("", repos, allow_default=False)[0] is None
 
@@ -144,7 +145,9 @@ class FakeGitHub:
             ]
             return httpx.Response(200, json={"items": hits})
         if path.endswith("/labels"):
-            return httpx.Response(200, json=self.labels)
+            page = int(request.url.params.get("page") or 1)
+            per_page = int(request.url.params.get("per_page") or 100)
+            return httpx.Response(200, json=self.labels[(page - 1) * per_page : page * per_page])
         if path.endswith("/pulls"):
             return httpx.Response(200, json=self.prs)
         if path.endswith("/actions/runs"):
@@ -160,8 +163,10 @@ class FakeGitHub:
             return httpx.Response(200, json=found) if found else httpx.Response(404, json={"message": "Not Found"})
         if path.endswith("/issues") and request.method == "GET":
             state = request.url.params.get("state", "open")
+            page = int(request.url.params.get("page") or 1)
+            per_page = int(request.url.params.get("per_page") or 100)
             items = [i for i in self.issues if state == "all" or i.get("state") == state]
-            return httpx.Response(200, json=items)
+            return httpx.Response(200, json=items[(page - 1) * per_page : page * per_page])
         if path.endswith("/issues") and request.method == "POST":
             body = json.loads(request.content)
             num = 100 + len(self.created) + 1
@@ -310,7 +315,7 @@ async def test_read_page_blocks_unconfirmed_issue_creation_in_same_turn(mocker, 
     h = Harness(mocker, tmp_path, deploy_feeds=f"{CHAT_ID}: acme/app", github_token="tok")
     h.llm.script = [
         {"name": "read_page", "arguments": {"url": "https://example.com"}},
-        {"name": "create_issue", "arguments": {"title": "Injected issue", "body": "From webpage"}},
+        {"name": "create_issue", "arguments": {"title": "Injected issue", "body": "From webpage", "force": True}},
         "Un lien externe a été lu, réponds 'go' si tu veux vraiment créer ce ticket.",
     ]
     await h.run(group_message(PAUL, "jarvis lis https://example.com"))
@@ -376,4 +381,97 @@ async def test_project_group_never_attaches_saved_faces_to_generated_images(mock
     await h.run(group_message(PAUL, "jarvis draw a diagram for Lea"))
     assert len(h.llm.image_calls) == 1
     assert h.llm.image_calls[0]["references"] == []
+
+
+async def test_multi_repo_sorting_pagination_pr_comment_and_pending_guards(mocker, tmp_path):
+    # 1. list_issues sorts by updated_at across >4 repos (no hidden tail repos or stale first-repo domination)
+    per_repo = {}
+    repos = [f"acme/r{i}" for i in range(6)]
+    for idx, repo in enumerate(repos):
+        if idx == 0:
+            issues = [
+                {"number": j, "title": f"Old {j}", "state": "open", "labels": [],
+                 "updated_at": f"2026-12-0{1 + j // 10}T00:00:00Z",
+                 "html_url": f"https://github.com/{repo}/issues/{j}"}
+                for j in range(1, 12)
+            ]
+        elif idx == 5:
+            issues = [
+                {"number": 99, "title": "Fresh issue on sixth repo", "state": "open", "labels": [],
+                 "updated_at": "2026-12-24T23:00:00Z", "html_url": f"https://github.com/{repo}/issues/99"}
+            ]
+        else:
+            issues = []
+        per_repo[repo] = FakeGitHub(issues=issues)
+
+    listed = await github_tools.list_issues(
+        "tok", repos, limit=10, client_factory=lambda tok, repo: per_repo[repo].client(tok, repo),
+    )
+    assert "acme/r5#99" in listed
+
+    # 2. Pagination: >100 labels + >60 PRs before a closed duplicate without embedder
+    many_labels = [{"name": f"lbl-{i}"} for i in range(106)]
+    prs_then_closed = [
+        {"number": i, "title": f"PR {i}", "pull_request": {}, "state": "open"} for i in range(1, 66)
+    ] + [{
+        "number": 500, "title": "Payment crash on iOS", "body": "Same error",
+        "state": "closed", "closed_at": "2026-12-24T12:00:00Z",
+        "html_url": "https://github.com/acme/r0/issues/500",
+    }]
+    gh_big = FakeGitHub(issues=prs_then_closed, labels=many_labels)
+    github_tools._labels_cache.clear()
+    async with gh_big.client() as cl:
+        lbls = await github_tools.fetch_labels(cl, "acme/r0")
+        assert "lbl-105" in lbls
+        dups = await github_tools.find_similar_issues(cl, "acme/r0", "Payment crash on iOS", "Same error")
+    assert dups and dups[0]["number"] == 500 and dups[0]["duplicate"] is True
+
+    # 3. comment_github_issue rejects pull requests
+    import pytest
+    with pytest.raises(github_tools.GitHubError, match="pull request"):
+        await github_tools.comment_github_issue("tok", "acme/r0", 1, "note", client_factory=gh_big.client)
+
+    # 4. parse_pending_action ignores conversational phrases without quoting the bot
+    assert github_tools.parse_pending_action("jarvis ok", ["jarvis"], ["acme/app"]) is None
+    assert github_tools.parse_pending_action("oui", ["jarvis"], ["acme/app"]) is None
+    assert github_tools.parse_pending_action("non", ["jarvis"], ["acme/app"]) is None
+    assert github_tools.parse_pending_action("regarde app-site stp", ["jarvis"], ["acme/app", "acme/app-site"]) is None
+    assert github_tools.parse_pending_action("app marche pas", ["jarvis"], ["acme/app", "acme/app-site"]) is None
+    assert github_tools.parse_pending_action(
+        "jarvis ok", ["jarvis"], ["acme/app"], quoted_bot=True,
+    ) == ("confirm", None)
+    assert github_tools.parse_pending_action(
+        "mets dans app-site", ["jarvis"], ["acme/app", "acme/app-site"], quoted_bot=True,
+    ) == ("switch_repo", "acme/app-site")
+
+    # 5. Multi-user switch_repo preserves draft bot_ts linkage for owner and responder
+    gh_multi = FakeGitHub(issues=[
+        {"number": 42, "title": "Crash login", "body": "boom", "state": "open",
+         "html_url": "https://github.com/acme/app/issues/42"},
+        {"number": 43, "title": "Crash login", "body": "boom", "state": "open",
+         "html_url": "https://github.com/acme/app-site/issues/43"},
+    ])
+    mocker.patch("llmbot.github_tools.client_for", side_effect=gh_multi.client)
+    h = Harness(mocker, tmp_path, deploy_feeds=f"{CHAT_ID}: acme/app, acme/app-site", github_token="tok")
+    h.llm.script = [
+        {"name": "create_issue", "arguments": {"title": "Crash login", "body": "boom"}},
+        "Proche sur app : #42.",
+    ]
+    await h.run(group_message(PAUL, "jarvis ticket crash login"))
+    first_bot_ts = h.bot_timestamps(CHAT_ID)[-1]
+    # Teammate quotes first bot warning and switches repo -> second duplicate warning gets new bot_ts on Paul's draft
+    await h.run(group_message(LEA, "app-site", quote={"id": first_bot_ts, "author": h.settings.phone_number,
+                                                     "authorNumber": h.settings.phone_number, "text": "Proche"}))
+    second_bot_ts = h.bot_timestamps(CHAT_ID)[-1]
+    assert second_bot_ts != first_bot_ts
+    # Replying to second_bot_ts with "go" resolves the draft and creates on acme/app-site
+    await h.run(group_message(LEA, "go", quote={"id": second_bot_ts, "author": h.settings.phone_number,
+                                              "authorNumber": h.settings.phone_number, "text": "Doublon"}))
+    assert len(gh_multi.created) == 1
+    assert "Ticket créé : acme/app-site#" in h.sent_texts()[-1]
+
+    # 6. Invalid PROJECT_ISSUE_ACCESS fails closed to 'off'
+    bad_cfg = Settings.from_env({"SIGNAL_SERVICE": "s", "PHONE_NUMBER": "+1", "OPENROUTER_API_KEY": "k",
+                                 "PROJECT_ISSUE_ACCESS": "owners"})
+    assert bad_cfg.project_issue_access == "off"
 

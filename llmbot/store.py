@@ -471,7 +471,10 @@ class Store:
     def set_pending_issue(self, chat_id: str, user_id: str, payload: dict, expires_at_ms: int,
                           bot_ts: int | None = None) -> None:
         self._db.execute(
-            "INSERT OR REPLACE INTO pending_issues (chat_id, user_id, bot_ts, payload, expires_at) VALUES (?,?,?,?,?)",
+            "INSERT INTO pending_issues (chat_id, user_id, bot_ts, payload, expires_at) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(chat_id, user_id) DO UPDATE SET "
+            "bot_ts=COALESCE(excluded.bot_ts, pending_issues.bot_ts), "
+            "payload=excluded.payload, expires_at=excluded.expires_at",
             (chat_id, user_id, bot_ts, json.dumps(payload, ensure_ascii=False), expires_at_ms),
         )
         self._db.commit()

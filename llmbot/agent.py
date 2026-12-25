@@ -518,6 +518,7 @@ class AgentResult:
     send_to_name: str = ""
     group_text: str = ""
     pending_saved: bool = False  # a pending issue draft was saved and waits for the reply's bot message ts
+    pending_owner_id: str = ""   # user_id owning the saved pending draft row in store
 
 
 @dataclass
@@ -1610,6 +1611,22 @@ class Agent:
         return meaning.Embedder(own or self.settings.chat_url, self.settings.embed_model,
                                 "" if own else self.settings.chat_key)
 
+    def _resolve_project_repo(self, args: dict, req: AgentRequest) -> tuple[str | None, str | None]:
+        latest_text = req.thread[-1].text if (req.thread and not self._own(req.thread[-1])) else ""
+        if latest_text and github_tools._mentioned_repos(latest_text, req.deploy_repos):
+            asked_text = latest_text
+        else:
+            asked_text = " ".join(
+                part for part in (
+                    *(m.text for m in req.thread if not self._own(m)),
+                    req.quoted.text if req.quoted else "",
+                ) if part
+            )
+        return github_tools.resolve_repo(
+            str(args.get("repo") or ""), req.deploy_repos,
+            request_text=asked_text, allow_default=not req.private,
+        )
+
     async def _tool_create_issue(self, args: dict, req: AgentRequest, result: AgentResult,
                                  tools_used: set[str]) -> str:
         if not req.deploy_repos:
@@ -1620,16 +1637,7 @@ class Agent:
         body = str(args.get("body") or "").strip()
         if not title or not body:
             return "Both `title` and `body` are required."
-        asked_text = " ".join(
-            part for part in (
-                *(m.text for m in req.thread if not self._own(m)),
-                req.quoted.text if req.quoted else "",
-            ) if part
-        )
-        repo, err = github_tools.resolve_repo(
-            str(args.get("repo") or ""), req.deploy_repos,
-            request_text=asked_text, allow_default=not req.private,
-        )
+        repo, err = self._resolve_project_repo(args, req)
         if err:
             return err
         labels = [str(x).strip() for x in (args.get("labels") or []) if str(x).strip()]
@@ -1645,8 +1653,7 @@ class Agent:
         if has_images and "screenshot shared in signal" not in body.lower():
             body += "\n_Screenshot shared in Signal (image not uploaded via GitHub API)._"
 
-        force = bool(args.get("force"))
-        if "read_page" in tools_used and not force:
+        if "read_page" in tools_used:
             if self.store:
                 self.store.set_pending_issue(
                     req.chat_id, req.user_id,
@@ -1654,9 +1661,11 @@ class Agent:
                     int(time.time() * 1000) + github_tools.PENDING_TTL_MS,
                 )
                 result.pending_saved = True
+                result.pending_owner_id = req.user_id
             return (f"NOT CREATED YET (a web page was read in this turn). Pending draft saved for {repo}: "
                     f"\"{title}\". Ask the user to reply 'go' to create it or 'annule'.")
 
+        force = bool(args.get("force"))
         if not force:
             try:
                 async with github_tools.client_for(self.settings.github_token, repo) as gh:
@@ -1676,6 +1685,7 @@ class Agent:
                         int(time.time() * 1000) + github_tools.PENDING_TTL_MS,
                     )
                     result.pending_saved = True
+                    result.pending_owner_id = req.user_id
                 shown = "\n".join(f"- #{d['number']} [{d['state']}] {d['title']} ({d['url']})" for d in dups)
                 top = next(d["number"] for d in dups if d["duplicate"])
                 return (f"NOT CREATED YET (possible duplicate found in {repo}). Draft saved.\nClosest issues:\n"
@@ -1705,16 +1715,7 @@ class Agent:
         comment = str(args.get("comment") or "").strip()
         if issue_number <= 0 or not comment:
             return "Both `issue_number` (> 0) and `comment` are required."
-        asked_text = " ".join(
-            part for part in (
-                *(m.text for m in req.thread if not self._own(m)),
-                req.quoted.text if req.quoted else "",
-            ) if part
-        )
-        repo, err = github_tools.resolve_repo(
-            str(args.get("repo") or ""), req.deploy_repos,
-            request_text=asked_text, allow_default=not req.private,
-        )
+        repo, err = self._resolve_project_repo(args, req)
         if err:
             return err
         if "read_page" in tools_used:
@@ -1734,14 +1735,20 @@ class Agent:
         """Handle a deterministic reply ('go', 'annule', 'comment', or a repo name) to a pending issue draft."""
         if not (self.store and req.deploy_repos and asked and issue_write_allowed(self.settings, req)):
             return None
+        reply_ts = req.quoted.ts if req.quoted else None
         pending = self.store.get_pending_issue(
             req.chat_id, req.user_id, int(time.time() * 1000),
-            reply_to_ts=req.quoted.ts if req.quoted else None,
+            reply_to_ts=reply_ts,
         )
         if pending is None:
             return None
+        bot_ts = pending.get("_bot_ts")
+        if bot_ts and reply_ts is not None and reply_ts != bot_ts:
+            return None
+        quoted_bot = bool(bot_ts and reply_ts == bot_ts)
         action = github_tools.parse_pending_action(
             asked.text, [self.settings.bot_name, *self.settings.bot_aliases], req.deploy_repos,
+            quoted_bot=quoted_bot,
         )
         if action is None:
             return None
@@ -1793,7 +1800,7 @@ class Agent:
                 shown = "\n".join(f"- #{d['number']} [{d['state']}] {d['title']} ({d['url']})" for d in dups)
                 return AgentResult(
                     text=f"Doublon proche dans {new_repo} :\n{shown}\nRéponds \"go\" pour créer quand même, \"commente\" ou \"annule\".",
-                    chat_model=chat_model, pending_saved=True,
+                    chat_model=chat_model, pending_saved=True, pending_owner_id=owner_uid,
                 )
             try:
                 created = await github_tools.create_github_issue(

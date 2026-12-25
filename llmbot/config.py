@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -16,6 +17,16 @@ def _bool(value: str | None, default: bool) -> bool:
     if value is None or value == "":
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _issue_access(value: str | None, default: str) -> str:
+    val = (value or "").strip().lower()
+    if not val:
+        return default
+    if val in {"members", "owner", "off"}:
+        return val
+    logging.getLogger("llmbot.config").warning("Invalid PROJECT_ISSUE_ACCESS %r, falling back to 'off'", val)
+    return "off"
 
 
 # The messages the bot posts by itself: key -> default text. The {names} each one may use are in MESSAGE_PLACEHOLDERS.
@@ -286,7 +297,7 @@ class Settings:
             changelog_chats=_list(e.get("CHANGELOG_CHATS")),
             deploy_feeds="\n".join(x.strip() for x in (e.get("DEPLOY_FEEDS") or "").split(";") if x.strip()),
             github_token=(e.get("GITHUB_TOKEN") or "").strip(),
-            project_issue_access=(e.get("PROJECT_ISSUE_ACCESS") or cls.project_issue_access).strip().lower() or "members",
+            project_issue_access=_issue_access(e.get("PROJECT_ISSUE_ACCESS"), cls.project_issue_access),
             allowed_numbers=_list(e.get("ALLOWED_NUMBERS")),
             owner_number=(e.get("OWNER_NUMBER") or "").strip(),
             rate_limit_per_hour=int(e.get("RATE_LIMIT_PER_HOUR") or cls.rate_limit_per_hour),

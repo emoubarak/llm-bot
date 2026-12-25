@@ -22,7 +22,9 @@ DUP_CLOSED_DAYS = 90
 EMBED_DUP_OPEN = 0.80
 EMBED_DUP_CLOSED = 0.87
 LEX_DUP_OPEN = 0.55
+LEX_DUP_CLOSED = 0.78
 TITLE_RATIO_DUP = 0.72
+TITLE_RATIO_CLOSED_DUP = 0.88
 PENDING_TTL_MS = 15 * 60_000
 
 _labels_cache: dict[str, tuple[float, dict[str, str]]] = {}
@@ -154,6 +156,8 @@ def resolve_repo(
             matched = next((r for r in allowed_repos if r.split("/", 1)[-1].lower() == low), None)
         if matched is None:
             return None, f"Repository {arg!r} is not linked to this chat. Available: {', '.join(allowed_repos)}."
+        if len(mentioned) > 1:
+            return None, f"Multiple repositories mentioned ({', '.join(mentioned)}). Ask which one to target."
         if len(mentioned) == 1 and mentioned[0] != matched:
             return None, (f"The message names {mentioned[0]} while {matched} was selected: ask which repository "
                           f"to use ({' or '.join(allowed_repos)}).")
@@ -193,6 +197,13 @@ def _fmt_issue(repo: str, item: dict) -> str:
             f"{item.get('title', '')}{age_s} ({item.get('html_url', '')})")
 
 
+def _target_repos(repo_arg: str, allowed_repos: list[str]) -> tuple[list[str], str | None]:
+    if repo_arg:
+        repo, err = resolve_repo(repo_arg, allowed_repos, allow_default=False)
+        return ([repo] if repo else []), err
+    return list(allowed_repos), None
+
+
 async def list_issues(
     github_token: str,
     allowed_repos: list[str],
@@ -207,17 +218,11 @@ async def list_issues(
     state = state if state in ("open", "closed", "all") else "open"
     limit = max(1, min(int(limit or 10), 25))
     query = (query or "").strip()
-    if repo_arg:
-        repo, err = resolve_repo(repo_arg, allowed_repos, allow_default=False)
-        if err:
-            return err
-        targets = [repo]
-    else:
-        targets = list(allowed_repos[:4])
+    targets, err = _target_repos(repo_arg, allowed_repos)
+    if err:
+        return err
 
-    lines: list[str] = []
-    errors: list[str] = []
-    for repo in targets:
+    async def _fetch_repo(repo: str) -> tuple[list[tuple[str, str, dict]], str | None]:
         async with client_factory(github_token, repo) as gh:
             if query:
                 q_parts = [query, f"repo:{repo}", "is:issue"]
@@ -225,30 +230,37 @@ async def list_issues(
                     q_parts.append(f"is:{state}")
                 r = await gh.get("/search/issues", params={"q": " ".join(q_parts), "per_page": limit})
                 if r.status_code >= 400:
-                    errors.append(str(_http_error(r, repo, "reading issues")))
-                    continue
+                    return [], str(_http_error(r, repo, "reading issues"))
                 items = (r.json().get("items") or [])[:limit]
             else:
                 r = await gh.get(
                     f"/repos/{repo}/issues",
                     params={
-                        "state": state, "per_page": min(60, limit * 2 + 10),
+                        "state": state, "per_page": min(100, max(limit * 3, 50)),
                         "sort": "updated", "direction": "desc",
                     },
                 )
                 if r.status_code >= 400:
-                    errors.append(str(_http_error(r, repo, "reading issues")))
-                    continue
+                    return [], str(_http_error(r, repo, "reading issues"))
                 items = [i for i in (r.json() or []) if "pull_request" not in i][:limit]
-            for it in items:
-                lines.append(_fmt_issue(repo, it))
+            return [(it.get("updated_at") or "", repo, it) for it in items], None
 
-    if not lines and errors:
+    results = await asyncio.gather(*(_fetch_repo(r) for r in targets))
+    rows: list[tuple[str, str, dict]] = []
+    errors: list[str] = []
+    for repo_rows, repo_err in results:
+        if repo_err:
+            errors.append(repo_err)
+        else:
+            rows.extend(repo_rows)
+
+    if not rows and errors:
         return "\n".join(errors)
-    if not lines:
+    if not rows:
         scope = targets[0] if len(targets) == 1 else ", ".join(targets)
         return f"No {state} issues found in {scope}" + (f" matching {query!r}." if query else ".")
-    out = "\n".join(lines[:limit])
+    rows.sort(key=lambda x: x[0], reverse=True)
+    out = "\n".join(_fmt_issue(repo, it) for _, repo, it in rows[:limit])
     if errors:
         out += "\n" + "\n".join(errors)
     return out
@@ -262,13 +274,9 @@ async def project_status(
     client_factory=None,
 ) -> str:
     client_factory = client_factory or client_for
-    if repo_arg:
-        repo, err = resolve_repo(repo_arg, allowed_repos, allow_default=False)
-        if err:
-            return err
-        targets = [repo]
-    else:
-        targets = list(allowed_repos[:4])
+    targets, err = _target_repos(repo_arg, allowed_repos)
+    if err:
+        return err
 
     sections: list[str] = []
     for repo in targets:
@@ -342,14 +350,17 @@ async def fetch_labels(gh: httpx.AsyncClient, repo: str, *, now: float | None = 
     cached = _labels_cache.get(repo)
     if cached and now - cached[0] < LABELS_TTL:
         return cached[1]
-    r = await gh.get(f"/repos/{repo}/labels", params={"per_page": 100})
-    if r.status_code >= 400:
-        return {}
-    mapping = {
-        str(lb["name"]).lower(): str(lb["name"])
-        for lb in (r.json() or [])
-        if isinstance(lb, dict) and lb.get("name")
-    }
+    mapping: dict[str, str] = {}
+    for page in range(1, 6):
+        r = await gh.get(f"/repos/{repo}/labels", params={"per_page": 100, "page": page})
+        if r.status_code >= 400:
+            return mapping
+        batch = r.json() or []
+        for lb in batch:
+            if isinstance(lb, dict) and lb.get("name"):
+                mapping[str(lb["name"]).lower()] = str(lb["name"])
+        if len(batch) < 100:
+            break
     _labels_cache[repo] = (now, mapping)
     return mapping
 
@@ -363,16 +374,23 @@ async def find_similar_issues(
     embedder=None,
 ) -> list[dict]:
     """Return up to 3 closest open/recently-closed issues in `repo`, with `duplicate=True` when above threshold."""
-    r = await gh.get(
-        f"/repos/{repo}/issues",
-        params={"state": "all", "per_page": DUP_SCAN, "sort": "updated", "direction": "desc"},
-    )
-    if r.status_code >= 400:
-        raise _http_error(r, repo, "checking existing issues")
+    raw_issues: list[dict] = []
+    for page in range(1, 3):
+        r = await gh.get(
+            f"/repos/{repo}/issues",
+            params={"state": "all", "per_page": 100, "page": page, "sort": "updated", "direction": "desc"},
+        )
+        if r.status_code >= 400:
+            raise _http_error(r, repo, "checking existing issues")
+        batch = r.json() or []
+        raw_issues.extend(i for i in batch if "pull_request" not in i)
+        if len(raw_issues) >= DUP_SCAN or len(batch) < 100:
+            break
+    raw_issues = raw_issues[:DUP_SCAN]
     cutoff = (datetime.now(timezone.utc) - timedelta(days=DUP_CLOSED_DAYS)).strftime("%Y-%m-%d")
     candidates = [
-        i for i in (r.json() or [])
-        if "pull_request" not in i and (i.get("state") == "open" or (i.get("closed_at") or "")[:10] >= cutoff)
+        i for i in raw_issues
+        if i.get("state") == "open" or (i.get("closed_at") or "")[:10] >= cutoff
     ]
     if not candidates:
         return []
@@ -401,7 +419,11 @@ async def find_similar_issues(
             is_dup = sem_hit or (is_open and title_ratio >= TITLE_RATIO_DUP)
             score = max(sem, lex)
         else:
-            is_dup = is_open and (lex >= LEX_DUP_OPEN or title_ratio >= TITLE_RATIO_DUP)
+            is_dup = (
+                (lex >= LEX_DUP_OPEN or title_ratio >= TITLE_RATIO_DUP)
+                if is_open else
+                (lex >= LEX_DUP_CLOSED or title_ratio >= TITLE_RATIO_CLOSED_DUP)
+            )
             score = lex
         if score >= 0.42 or is_dup:
             scored.append({
@@ -462,6 +484,9 @@ async def comment_github_issue(
         check = await gh.get(f"/repos/{repo}/issues/{int(issue_number)}")
         if check.status_code >= 400:
             raise _http_error(check, repo, f"reading #{issue_number}")
+        issue_data = check.json()
+        if "pull_request" in issue_data:
+            raise GitHubError(f"#{int(issue_number)} in {repo} is a pull request, not an issue.")
         r = await gh.post(f"/repos/{repo}/issues/{int(issue_number)}/comments", json={"body": comment.strip()})
         if r.status_code >= 400:
             raise _http_error(r, repo, f"commenting #{issue_number}")
@@ -469,30 +494,40 @@ async def comment_github_issue(
         return {
             "repo": repo,
             "number": int(issue_number),
-            "url": data.get("html_url") or check.json().get("html_url", ""),
+            "url": data.get("html_url") or issue_data.get("html_url", ""),
         }
 
 
-_CONFIRM_RE = re.compile(r"^(?:go|ok|oui|valide[rz]?|confirme[rz]?|cr[ée]e(?:[- ]le)?|force|yes|create)\s*[!.]*$", re.I)
-_CANCEL_RE = re.compile(r"^(?:annule[rz]?|cancel|stop|non|laisse tomber|oublie)\s*[!.]*$", re.I)
+_CONFIRM_RE = re.compile(r"^(?:go|confirme[rz]?|valide[rz]?|cr[ée]e(?:[- ]le)?|force|create)\s*[!.]*$", re.I)
+_REPLY_CONFIRM_RE = re.compile(r"^(?:ok|oui|yes)\s*[!.]*$", re.I)
+_CANCEL_RE = re.compile(r"^(?:annule[rz]?|cancel|laisse tomber|oublie)\s*[!.]*$", re.I)
+_REPLY_CANCEL_RE = re.compile(r"^(?:non|stop|no)\s*[!.]*$", re.I)
 _COMMENT_RE = re.compile(r"^(?:comment\w*|ajoute\w*)(?:\s+(?:sur|a|to|on))?(?:\s+#?(\d+))?\s*[!.]*$", re.I)
+_SWITCH_ONLY_RE = re.compile(r"^(?:(?:sur|dans|on|in|plutot|pour|c'est|cest)\s+)*@?[\w./-]+\s*[!?.]*$", re.I)
 
 
-def parse_pending_action(text: str, bot_names: list[str], allowed_repos: list[str]) -> tuple[str, object] | None:
+def parse_pending_action(
+    text: str,
+    bot_names: list[str],
+    allowed_repos: list[str],
+    *,
+    quoted_bot: bool = False,
+) -> tuple[str, object] | None:
     """Parse a quick follow-up reply to a pending issue draft (`confirm`, `cancel`, `comment`, `switch_repo`).
-    Strips leading bot name (`Mop go` -> `go`) before matching."""
+    Strips leading bot name (`Mop go` -> `go`) before matching. Short conversational words (`ok`/`oui`/`non`)
+    or phrases around a repo name only match when directly quoting the bot prompt."""
     cleaned = _fold(" ".join((text or "").split()))
     if not cleaned:
         return None
     for name in sorted((_fold(n) for n in bot_names if n.strip()), key=len, reverse=True):
         cleaned = re.sub(rf"^@?{re.escape(name)}[\s,:;-]*", "", cleaned).strip()
-    if _CANCEL_RE.match(cleaned):
+    if _CANCEL_RE.match(cleaned) or (quoted_bot and _REPLY_CANCEL_RE.match(cleaned)):
         return ("cancel", None)
-    if _CONFIRM_RE.match(cleaned):
+    if _CONFIRM_RE.match(cleaned) or (quoted_bot and _REPLY_CONFIRM_RE.match(cleaned)):
         return ("confirm", None)
     if m := _COMMENT_RE.match(cleaned):
         return ("comment", int(m.group(1)) if m.group(1) else None)
     mentioned = _mentioned_repos(cleaned, allowed_repos)
-    if len(mentioned) == 1 and len(cleaned.split()) <= 5:
+    if len(mentioned) == 1 and ((quoted_bot and len(cleaned.split()) <= 5) or _SWITCH_ONLY_RE.match(cleaned)):
         return ("switch_repo", mentioned[0])
     return None
