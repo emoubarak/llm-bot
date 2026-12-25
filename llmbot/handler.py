@@ -146,10 +146,11 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             if self.pause.paused and self.pause.enabled and not self.settings.fallback_enabled:
                 self._spawn(self._say_paused(c, rec))
             else:
-                self._spawn(self._converse(
-                    c, rec,
-                    use_fallback=bool(self.pause.paused and self.pause.enabled and self.settings.fallback_enabled),
-                ))
+                use_fallback = bool(
+                    self.settings.fallback_enabled
+                    and ((self.pause.paused and self.pause.enabled) or getattr(self.llm, "local_in_cooldown", False))
+                )
+                self._spawn(self._converse(c, rec, use_fallback=use_fallback))
 
     def _is_project_chat(self, c: DataMessageContext, rec: StoredMessage) -> bool:
         return not c.message.is_private() and bool(
@@ -697,11 +698,15 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
     async def _answer(self, c: DataMessageContext, rec: StoredMessage, order: int | None = None,
                       replaced: list[StoredMessage] | None = None, *, use_fallback: bool = False) -> None:
         proj = self._is_project_chat(c, rec)
+        use_fallback = bool(
+            use_fallback or (self.settings.fallback_enabled and getattr(self.llm, "local_in_cooldown", False))
+        )
         slot = await self._reserve(c, rec, USAGE_CHAT)
         if slot is None:
             return
         ahead = sum(1 for o in self._in_line.values() if order is not None and o < order)
-        queued = self.settings.local_chat and not use_fallback and ahead >= QUEUE_NOTICE_AHEAD
+        queued = (self.settings.local_chat and not use_fallback
+                  and not self.settings.fallback_enabled and ahead >= QUEUE_NOTICE_AHEAD)
         if queued:
             try:  # not stored: it is not an answer
                 await c.reply(SendMessage(text=message(self.settings, "msg_queued", project=proj, ahead=ahead)))
@@ -734,7 +739,8 @@ class LLMHandler(DataMessageHandler, RemoteDeleteHandler):
             logger.debug("start_typing failed: %s", e)
         # a local model can take minutes to load or to get its turn: tell the group once, not after the deadline
         notice = (asyncio.create_task(self._loading_notice(c, proj))
-                  if self.settings.local_chat and not use_fallback and not queued else None)
+                  if self.settings.local_chat and not use_fallback and not queued
+                  and not self.settings.fallback_enabled else None)
         if notice is not None:
             req.on_model_reply = notice.cancel  # the model answered: it was not waiting any more
         try:

@@ -263,3 +263,92 @@ async def test_mandatory_reasoning_falls_through_minimal_to_low_and_keeps_non_re
     )
     with pytest.raises(OpenRouterError, match="image could not be decoded"):
         await llm2.chat(model="other/model", messages=[{"role": "user", "content": "hi"}])
+
+
+async def test_slow_local_fails_over_fast_and_cooldown_skips_local_until_expiry(monkeypatch):
+    import asyncio
+    from llmbot import openrouter
+
+    monkeypatch.setattr(openrouter, "LOCAL_FALLBACK_DEADLINE", 0.05)
+    monkeypatch.setattr(openrouter, "LOCAL_COOLDOWN_SECONDS", 60.0)
+    now = [1000.0]
+    monkeypatch.setattr(openrouter.time, "monotonic", lambda: now[0])
+
+    local_calls = 0
+    local_healthy = False
+    fb_calls = 0
+
+    async def local_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal local_calls
+        local_calls += 1
+        if not local_healthy:
+            await asyncio.sleep(1.0)
+        return httpx.Response(200, json={
+            "model": "local-model",
+            "choices": [{"message": {"role": "assistant", "content": "local ok"}, "finish_reason": "stop"}],
+        })
+
+    async def fb_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal fb_calls
+        fb_calls += 1
+        return httpx.Response(200, json={
+            "model": "meta/muse-ember-1.1",
+            "choices": [{"message": {"role": "assistant", "content": "fb ok"}, "finish_reason": "stop"}],
+            "usage": {"cost": 0.0001},
+        })
+
+    llm = OpenRouter(
+        "or-key", base_url=LOCAL_URL, local=True, fallback_model="meta/muse-ember-1.1",
+        client=httpx.AsyncClient(base_url=LOCAL_URL, transport=httpx.MockTransport(local_handler)),
+        fallback_client=httpx.AsyncClient(base_url=BASE_URL, transport=httpx.MockTransport(fb_handler)),
+    )
+    tok = openrouter.chat_fallback.set(True)
+    try:
+        # 1st call: stalls past LOCAL_FALLBACK_DEADLINE, falls back and trips cooldown
+        r1 = await llm.chat(model="local-model", messages=[{"role": "user", "content": "1"}])
+        assert r1.text == "fb ok" and r1.fallback is True
+        assert local_calls == 1 and fb_calls == 1
+        assert llm.local_in_cooldown is True
+
+        # 2nd call during cooldown: goes straight to OpenRouter without touching local
+        now[0] += 10.0
+        r2 = await llm.chat(model="local-model", messages=[{"role": "user", "content": "2"}])
+        assert r2.text == "fb ok" and r2.fallback is True
+        assert local_calls == 1 and fb_calls == 2
+
+        # After cooldown expires and local recovers: resumes local automatically
+        now[0] += 60.0
+        local_healthy = True
+        assert llm.local_in_cooldown is False
+        r3 = await llm.chat(model="local-model", messages=[{"role": "user", "content": "3"}])
+        assert r3.text == "local ok" and r3.fallback is False
+        assert local_calls == 2 and fb_calls == 2
+    finally:
+        openrouter.chat_fallback.reset(tok)
+
+
+async def test_handler_suppresses_loading_notice_when_fallback_enabled_and_uses_cooldown(mocker, tmp_path, monkeypatch):
+    import asyncio
+    from llmbot import handler as handler_mod
+
+    monkeypatch.setattr(handler_mod, "LOADING_NOTICE_SECONDS", 0.02)
+    h = Harness(
+        mocker, tmp_path,
+        local_base_url=LOCAL_URL, chat_model="local-model", openrouter_api_key="or-key",
+        openrouter_fallback=True, fallback_model="meta/muse-ember-1.1",
+    )
+    orig_chat = h.llm.chat
+
+    async def slow_chat(*args, **kwargs):
+        await asyncio.sleep(0.06)
+        return await orig_chat(*args, **kwargs)
+
+    h.llm.chat = slow_chat
+    await h.run(group_message(PAUL, "Jarvis crée le ticket"))
+    assert h.sent_texts() == ["model reply"]
+
+    # When llm reports cooldown, handler routes straight to fallback_model
+    h.llm.local_in_cooldown = True
+    await h.run(group_message(PAUL, "Jarvis un autre ticket"))
+    assert h.llm.chat_calls[-1]["model"] == "meta/muse-ember-1.1"
+    assert h.sent_texts() == ["model reply", "model reply"]

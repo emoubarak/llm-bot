@@ -12,6 +12,7 @@ import base64
 import heapq
 import itertools
 import logging
+import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -27,6 +28,11 @@ IMAGE_DEADLINE = 150.0
 # A local model runs on someone's own machine: a big mixture takes seconds to read
 # a long context, and llama-swap may have to load the model before answering.
 LOCAL_CHAT_DEADLINE = 300.0
+# With OpenRouter fallback enabled, cap how long an interactive call waits on a stalled or
+# crashing local server (before a loading notice would fire) and stay on fallback for a
+# cooldown window so consecutive messages do not each hit the dead local server.
+LOCAL_FALLBACK_DEADLINE = 15.0
+LOCAL_COOLDOWN_SECONDS = 300.0
 # A local speech server reads a minute of voice in a few seconds on a CPU.
 LOCAL_STT_DEADLINE = 60.0
 # A server that answers 503 is starting (llama-swap loading a model): one more try after this pause.
@@ -165,6 +171,7 @@ class OpenRouter:
                fallback_model: str = "", fallback_client: httpx.AsyncClient | None = None) -> None:
         self.local = local
         self.fallback_model = (fallback_model or "").strip()
+        self._local_down_until = 0.0
         # OpenRouter's own request fields (routing, cost, reasoning) go to OpenRouter only
         self.routed = not local and base_url.rstrip("/") == BASE_URL
         headers = {"X-Title": "signal-llm-bot"}
@@ -263,12 +270,17 @@ class OpenRouter:
             raise OpenRouterError(str(err))
         return body
 
-    async def _post_local(self, payload: dict, deadline: float) -> dict:
+    @property
+    def local_in_cooldown(self) -> bool:
+        """True while a recent local chat failure routes fallback-enabled calls straight to OpenRouter."""
+        return bool(self.local and self._fallback and self.fallback_model and time.monotonic() < self._local_down_until)
+
+    async def _post_local(self, payload: dict, deadline: float, *, retry_503: bool = True) -> dict:
         """A local chat call, once after a 503 (the server is starting, not failing)."""
         try:
             return await self._post("/chat/completions", payload, deadline)
         except OpenRouterError as e:
-            if e.status != 503:
+            if e.status != 503 or not retry_503:
                 raise
             logger.warning("local server answered 503 (starting?), retrying in %.0f s", LOCAL_RETRY_PAUSE)
             await asyncio.sleep(LOCAL_RETRY_PAUSE)
@@ -451,8 +463,10 @@ class OpenRouter:
         `truncated` is set so the caller can say so."""
         used_fallback = False
         active_model = model
+        can_fallback = bool(self.local and self._fallback and self.fallback_model and chat_fallback.get())
         direct_fallback = bool(
-            self.local and self._fallback and self.fallback_model and model == self.fallback_model
+            self.local and self._fallback and self.fallback_model
+            and (model == self.fallback_model or (can_fallback and self.local_in_cooldown))
         )
         if direct_fallback:
             used_fallback = True
@@ -471,17 +485,31 @@ class OpenRouter:
             )
             try:
                 if self.local:
+                    deadline = LOCAL_FALLBACK_DEADLINE if can_fallback else LOCAL_CHAT_DEADLINE
                     async with self._local_turn:
-                        body = await self._post_local(payload, LOCAL_CHAT_DEADLINE)
+                        if can_fallback and self.local_in_cooldown:
+                            body = None
+                        else:
+                            body = await self._post_local(payload, deadline, retry_503=not can_fallback)
+                    if body is None:
+                        used_fallback = True
+                        active_model = self.fallback_model
+                        fb_payload = self._build_payload(
+                            model=active_model, messages=messages, temperature=temperature,
+                            max_tokens=max_tokens, tools=tools, routed=True, local=False,
+                        )
+                        body = await self._post_openrouter(self._fallback, fb_payload)
+                    else:
+                        self._local_down_until = 0.0
                 elif self.routed:
                     body = await self._post_openrouter(self._client, payload)
                 else:
                     body = await self._post("/chat/completions", payload, CHAT_DEADLINE)
             except OpenRouterError as e:
-                if (self.local and self._fallback and self.fallback_model
-                        and chat_fallback.get() and self._is_unavailable_error(e)):
-                    logger.warning("local model %s unavailable (%s): falling back to OpenRouter %s",
-                                   active_model, e, self.fallback_model)
+                if can_fallback and self._is_unavailable_error(e):
+                    self._local_down_until = time.monotonic() + LOCAL_COOLDOWN_SECONDS
+                    logger.warning("local model %s unavailable (%s): falling back to OpenRouter %s for %.0f s",
+                                   active_model, e, self.fallback_model, LOCAL_COOLDOWN_SECONDS)
                     used_fallback = True
                     active_model = self.fallback_model
                     fb_payload = self._build_payload(
