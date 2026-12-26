@@ -129,28 +129,38 @@ class ChangelogService(ReadyHandler):
         announced = set((self.store.get_setting(ANNOUNCED) or "").split())
         for issue in issues:
             if str(issue["number"]) in announced:   # reopened then closed again: told once
-                self.store.set_setting(MARKER, str(_ts(issue["closed_at"])))
+                continue
+            targets = self.targets(groups)
+            if not targets:   # no backlog for groups that become active later
+                note_done(self.store, f"changelog:#{issue['number']}")
+                logger.info("changelog #%s skipped: no eligible groups", issue["number"])
                 continue
             text = await self.write(issue)
-            if not text:   # the model did not answer: the marker stays, the next look tries again
+            if not text:
                 logger.warning("changelog #%s left for the next look", issue["number"])
-                break
-            if text:
-                for chat in self.targets(groups):
-                    try:
-                        posted = await bot.messages.send(SendMessage(text=text), chat)
-                    except Exception as e:
-                        logger.warning("changelog #%s not posted in a chat (%s)", issue["number"], type(e).__name__)
-                        continue
-                    if getattr(posted, "timestamp", None):
-                        self.store.add(StoredMessage(chat_id=chat, ts=int(posted.timestamp),
-                                                     author_id=self.settings.phone_number,
-                                                     author_name=self.settings.bot_name, kind=KIND_BOT, text=text))
-                logger.info("changelog #%s announced: %s", issue["number"], text[:80])
-                announced.add(str(issue["number"]))
-                self.store.set_setting(ANNOUNCED, " ".join(sorted(announced, key=int)[-200:]))
-                done += 1
-            self.store.set_setting(MARKER, str(_ts(issue["closed_at"])))
+                return done
+            posted_any = False
+            for chat in targets:
+                try:
+                    posted = await bot.messages.send(SendMessage(text=text), chat)
+                except Exception as e:
+                    logger.warning("changelog #%s not posted in a chat (%s)", issue["number"], type(e).__name__)
+                    continue
+                posted_any = True
+                if getattr(posted, "timestamp", None):
+                    self.store.add(StoredMessage(chat_id=chat, ts=int(posted.timestamp),
+                                                 author_id=self.settings.phone_number,
+                                                 author_name=self.settings.bot_name, kind=KIND_BOT, text=text))
+            if not posted_any:
+                logger.warning("changelog #%s left for the next look: all sends failed", issue["number"])
+                return done
+            logger.info("changelog #%s announced: %s", issue["number"], text[:80])
+            announced.add(str(issue["number"]))
+            self.store.set_setting(ANNOUNCED, " ".join(sorted(announced, key=int)[-200:]))
+            done += 1
+        # Two tickets can close in the same second. Advance past them only once the batch is complete.
+        if issues:
+            self.store.set_setting(MARKER, str(_ts(issues[-1]["closed_at"])))
         return done
 
     async def write(self, issue: dict) -> str:
