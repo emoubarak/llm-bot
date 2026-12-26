@@ -89,6 +89,78 @@ def test_a_ticket_the_model_could_not_write_is_tried_again(tmp_path, monkeypatch
     assert asyncio.run(svc.look(bot)) == 1
 
 
+def tickets(monkeypatch, *issues):
+    async def fake(client, repo, after):
+        return [i for i in issues if changelog._ts(i["closed_at"]) > after]
+    monkeypatch.setattr(changelog, "closed_since", fake)
+
+
+def test_failed_delivery_is_retried_before_later_tickets(tmp_path, monkeypatch):
+    svc, bot = service(tmp_path), Bot()
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+    tickets(monkeypatch, ISSUE, {**ISSUE, "number": 20, "closed_at": "2026-11-29T21:00:01Z"})
+
+    async def offline(msg, chat):
+        raise ConnectionError("Signal offline")
+
+    with monkeypatch.context() as outage:
+        outage.setattr(bot, "send", offline)
+        assert asyncio.run(svc.look(bot)) == 0
+    assert svc.store.get_setting(changelog.MARKER) == "1795980000"
+    assert not svc.store.get_setting(changelog.ANNOUNCED)
+    assert len(svc.llm.calls) == 1
+    assert asyncio.run(svc.look(bot)) == 2
+    assert svc.store.get_setting(changelog.ANNOUNCED) == "19 20"
+    assert asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 2
+
+
+def test_a_failed_ticket_with_the_same_close_time_is_still_retried(tmp_path, monkeypatch):
+    svc, bot = service(tmp_path), Bot()
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+    tickets(monkeypatch, ISSUE, {**ISSUE, "number": 20})
+
+    async def fail_second(msg, chat):
+        if "#20" in msg.text:
+            raise ConnectionError("Signal offline")
+        return await Bot.send(bot, msg, chat)
+
+    with monkeypatch.context() as outage:
+        outage.setattr(bot, "send", fail_second)
+        assert asyncio.run(svc.look(bot)) == 1
+    assert svc.store.get_setting(changelog.ANNOUNCED) == "19"
+    assert asyncio.run(svc.look(bot)) == 1
+    assert len(bot.sent) == 2 and "#20" in bot.sent[-1][1]
+
+
+def test_partial_delivery_does_not_repeat_a_successful_post(tmp_path, monkeypatch):
+    svc, bot = service(tmp_path), Bot()
+    svc.settings = replace(svc.settings, changelog_chats=[GROUP, "other"])
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+    tickets(monkeypatch, ISSUE)
+
+    async def partial(msg, chat):
+        if chat == "other":
+            raise ConnectionError("unreachable group")
+        return await Bot.send(bot, msg, chat)
+
+    monkeypatch.setattr(bot, "send", partial)
+    assert asyncio.run(svc.look(bot)) == 1
+    assert asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 1
+
+
+def test_no_groups_does_not_count_a_post_or_build_a_backlog(tmp_path, monkeypatch):
+    svc, bot = service(tmp_path), Bot()
+    svc.store.set_setting(changelog.MARKER, "1795980000")
+    tickets(monkeypatch, ISSUE)
+    deploys.note_waiting(svc.store, "changelog:#19")
+    with monkeypatch.context() as empty:
+        empty.setattr(svc, "targets", lambda groups: [])
+        assert asyncio.run(svc.look(bot)) == 0
+    assert not svc.llm.calls and not svc.store.get_setting(changelog.ANNOUNCED)
+    assert not deploys.pending_notes(svc.store)
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent
+
+
 def test_a_renamed_repository_redirect_is_followed(tmp_path, monkeypatch):
     """GitHub answers 301 for the old repo name after a rename (#35): the look must follow it, not fail."""
     import httpx
