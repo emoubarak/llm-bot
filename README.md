@@ -1,16 +1,17 @@
 # LLM Bot
 
-<p align="center"><img src="docs/banner.svg" alt="LLM Bot: call it by name in your Signal group, no commands to learn" width="640"></p>
+<p align="center"><img src="docs/banner.svg" alt="LLM Bot: call it by name in your Signal group, deploy notes on WhatsApp, no commands to learn" width="640"></p>
 
 [![tests](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml)
 
-**Give your Signal group an assistant you call by name, running on the model you choose, local or hosted.**
+**Give your Signal group an assistant you call by name and post your deploy notes to WhatsApp, running on the model you choose, local or hosted.**
 
 - Catches you up: summarizes the chat, explains a message, transcribes voice notes, searches the whole history.
 - Does things: makes or edits images, searches the web, sets reminders, files GitHub issues in project groups.
 - Any OpenAI-compatible endpoint; chat, images and voice notes each have their own, and none is chosen for you.
 
-For people who run their own Signal groups. It also posts deploy notes in WhatsApp chats. There are no commands to
+For people who run Signal groups, and teams that want their deploy notes where they talk on WhatsApp. On WhatsApp
+the bot only posts: it never reads those chats and answers nothing there (see Scope below). There are no commands to
 learn: the model reads the conversation, decides what to do and calls its tools.
 
 ## Install
@@ -71,7 +72,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "jarvis put a hat on this photo" (replying to a photo, or attaching one) | Edits the photo |
 | "Jarvis combine our two photos" | Picks the images it saw in the conversation and combines them |
 | "Jarvis answer as a philosopher" | Adopts one of your personas (see below) |
-| (a deploy of a followed project) | Tells the group what changed: "🧪 app · test" then one line per visible change, "🚀 app · prod" once it is live |
+| (a deploy of a followed project) | Tells the group what changed: "🧪 app · test" then one line per visible change, "🚀 app · prod" once it is live. In a `(whatsapp)` feed, the same note goes to the WhatsApp chat of that name instead |
 | (a new version of a followed app on Google Play or the App Store) | A "📱 app" note (in French) saying a new Android or iOS version is out, with what changed since the previous one. Only a `release-android*` / `release-ios*` run whose upload step names the production track or App Review: internal and TestFlight builds reach testers only |
 | "Jarvis what changed in prod this week?" (in a group with deploy updates) | Reads that group's repositories on GitHub (`what_changed`): the deploys of the period with their changes, and the app versions sent to the stores |
 | "Jarvis open issues?" / "Jarvis what's blocking?" (in a project group) | Lists/searches GitHub issues (`list_issues`) or reports open PRs, failed CI runs and top issues (`project_status`) |
