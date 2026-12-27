@@ -367,7 +367,7 @@ class DeployService(ReadyHandler):
         ids = [(w["id"], w.get("path", "")) for w in r.json().get("workflows", []) if w.get("state") == "active"]
         self._workflows[repo] = (now, ids)
         if not any(_file(p).startswith("deploy") for _, p in ids):
-            logger.warning("deploys: %s has no deploy* workflow", repo)
+            logger.info("deploys: %s has no deploy* workflow, following default branch", repo)
         return ids
 
     async def deploy_workflows(self, gh, repo: str, now: float) -> list[tuple[int, str]]:
@@ -389,11 +389,30 @@ class DeployService(ReadyHandler):
                 break
         return out
 
+    async def branch_head(self, gh, repo: str) -> dict[str, list[dict]]:
+        """Fallback when a repository has no deploy* workflow (e.g. webhook deploy): track main/master head."""
+        for branch in ("main", "master"):
+            r = await gh.get(f"/repos/{repo}/branches/{branch}")
+            if r.status_code == 404:
+                continue
+            r.raise_for_status()
+            c = r.json().get("commit") or {}
+            sha = c.get("sha")
+            if not sha:
+                continue
+            when = ((c.get("commit") or {}).get("committer") or {}).get("date") or ""
+            return {branch: [{"head_branch": branch, "head_sha": sha, "event": "push",
+                              "created_at": when, "env": "prod"}]}
+        return {}
+
     async def deploy_runs(self, gh, repo: str, now: float, since: str | None = None) -> dict[str, list[dict]]:
         """Branch → its successful deploy runs, oldest first, for the branches that are an environment. A branch
         deployed to an environment other than its usual one (main to staging) is keyed "branch:env"; run["env"] is set."""
+        wfs = await self.deploy_workflows(gh, repo, now)
+        if not wfs:
+            return await self.branch_head(gh, repo)
         runs: dict[str, list[dict]] = {}
-        for wid, path in await self.deploy_workflows(gh, repo, now):
+        for wid, path in wfs:
             for run in await self._runs(gh, repo, wid, 100 if since else 20, since):
                 b = run.get("head_branch") or ""
                 if run.get("event") not in ("push", "workflow_dispatch"):   # a pull request run only plans

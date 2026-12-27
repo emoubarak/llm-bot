@@ -52,6 +52,7 @@ class GH:
 
     def __init__(self):
         self.runs = {}      # branch -> sha
+        self.branches = {}  # (repo, branch) -> sha (for repos without a deploy* workflow)
         self.compares = {}  # "a...b" -> json
         self.files = {}     # commit sha -> its files (default: one source file)
         self.extra_runs = []
@@ -73,6 +74,13 @@ class GH:
             return Resp({"workflow_runs": self.extra_runs + [
                 {"head_branch": b, "head_sha": s, "event": "push", "created_at": f"2026-11-30T0{i}:00:00Z"}
                 for i, (b, s) in enumerate(self.runs.items())]})
+        if "/branches/" in path:
+            repo = path.split("/repos/", 1)[1].split("/branches/", 1)[0]
+            branch = path.rsplit("/", 1)[1]
+            sha = self.branches.get((repo, branch))
+            if not sha:
+                return Resp({}, 404)
+            return Resp({"commit": {"sha": sha, "commit": {"committer": {"date": "2026-11-30T10:00:00Z"}}}})
         if "/commits/" in path:
             sha = path.rsplit("/", 1)[1]
             return Resp({"files": [{"filename": f} for f in self.files.get(sha, ["src/app.ts"])]})
@@ -584,3 +592,18 @@ def test_the_tool_is_offered_only_in_a_chat_that_follows_deploys(tmp_path):
     assert "what_changed" in names(SimpleNamespace(deploy_repos=["acme/app"]))
     off = Settings(signal_service="s", phone_number="+bot", openrouter_api_key="k", disabled_tools=frozenset({"what_changed"}))
     assert "what_changed" not in [t["function"]["name"] for t in tools_for(off, SimpleNamespace(deploy_repos=["acme/app"]))]
+
+
+def test_repo_without_deploy_workflow_falls_back_to_main_branch(tmp_path):
+    svc, gh = service(tmp_path, LLM("• Page d'accueil allégée"), feeds="Agency: acme/agency")
+    gh.branches[("acme/agency", "main")] = "a1"
+    bot = Bot()
+    assert asyncio.run(svc.look(bot)) == 0 and not bot.sent
+    assert svc.store.get_setting("deploy:acme/agency:main") == "a1"
+
+    gh.branches[("acme/agency", "main")] = "a2"
+    gh.compares["a1...a2"] = {"status": "ahead", "files": [{"filename": "index.html"}],
+                              "commits": [commit("a2", "feat: simplify homepage copy")]}
+    assert asyncio.run(svc.look(bot)) == 1
+    assert bot.sent == [(AGENCY, "🚀 agency · prod\n• Page d'accueil allégée")]
+    assert svc.store.get_setting("deploy:acme/agency:main") == "a2"
