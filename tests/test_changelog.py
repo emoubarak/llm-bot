@@ -62,7 +62,8 @@ def test_a_closed_ticket_is_announced_in_the_groups_once(tmp_path, monkeypatch):
         return [ISSUE] if after < changelog._ts(ISSUE["closed_at"]) else []
     monkeypatch.setattr(changelog, "closed_since", fake)
     assert asyncio.run(svc.look(bot)) == 1
-    assert bot.sent == [(GROUP, "Mop v26.11.19 hotfix #19 : je parlais à Victor, maintenant je parle à toi")]
+    assert bot.sent == [(GROUP, "Mop v26.11.19 hotfix #19 : je parlais à Victor, maintenant je parle à toi\n"
+                                 "https://github.com/o/llm-bot/issues/19")]
     assert "Fixed: checks.wrong_addressee" in svc.llm.calls[0]["messages"][1]["content"]
     assert asyncio.run(svc.look(bot)) == 0 and len(bot.sent) == 1          # not twice
     assert svc.store.get(GROUP, 1001).kind == KIND_BOT                     # a reply to it reaches the bot
@@ -70,7 +71,17 @@ def test_a_closed_ticket_is_announced_in_the_groups_once(tmp_path, monkeypatch):
 
 def test_the_ticket_number_is_always_there(tmp_path, monkeypatch):
     svc = service(tmp_path, text="patch note: j'ai arrêté de parler à la mauvaise personne")
-    assert asyncio.run(svc.write(ISSUE)).endswith("(#19)")
+    assert asyncio.run(svc.write(ISSUE)).endswith("(#19)\nhttps://github.com/o/llm-bot/issues/19")
+
+
+def test_the_closed_ticket_link_is_in_the_message(tmp_path, monkeypatch):
+    svc = service(tmp_path, text="hotfix #19 : je parle enfin à la bonne personne")
+    # the API's html_url wins (it survives a repository rename)
+    renamed = {**ISSUE, "html_url": "https://github.com/emoubarak/llm-bot/issues/19"}
+    assert asyncio.run(svc.write(renamed)).endswith("\nhttps://github.com/emoubarak/llm-bot/issues/19")
+    # a model that already wrote the link does not get it twice
+    svc.llm.text = "hotfix #19 : voir https://github.com/o/llm-bot/issues/19"
+    assert asyncio.run(svc.write(ISSUE)).count("https://github.com/o/llm-bot/issues/19") == 1
 
 
 def test_groups_only():

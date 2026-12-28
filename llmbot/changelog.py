@@ -36,7 +36,7 @@ in French like the group (their slang), about yourself: what you used to do wron
 or a fake corporate release note, and what you do now, said the way the group would say it: no technical word
 (no "model", "code", "retry", "replay", "tool", "prompt", "check", "test", no scores like 3/3). Start with a fake version tag ("Mop v{version}", "patch
 note", "hotfix"...), quote the ticket number (#{number}). 2 to 4 short lines, at most 50 words, plain text for
-Signal, no Markdown, no em dash. Only the message, nothing else."""
+Signal, no Markdown, no em dash, no URL (the ticket link is added after your message). Only the message, nothing else."""
 
 
 def is_group(chat_id: str) -> bool:
@@ -193,4 +193,8 @@ class ChangelogService(ReadyHandler):
             return ""
         note_done(self.store, key)
         text = re.sub(r"[ \t]*—[ \t]*", ", ", text)
-        return text if f"#{issue['number']}" in text else (text and f"{text} (#{issue['number']})")
+        if f"#{issue['number']}" not in text:
+            text = f"{text} (#{issue['number']})"
+        # the link is added here, never left to the model: owner asked for the closed ticket's link in the message
+        url = issue.get("html_url") or f"https://github.com/{self.settings.changelog_repo}/issues/{issue['number']}"
+        return text if url in text else f"{text}\n{url}"
