@@ -40,8 +40,8 @@ A calm settings desk: neutral chrome everywhere, color only where it means a rea
 - **States**: status pills and banners use calibrated `ok` / `warn` / `danger` / `run` tints; icons stay neutral; category and state color lives in the dot of the pill or banner text only.
 
 ## Token Intent (when to use / never)
-- `action-primary`: one solid neutral action per view (Save, Add a character, Sign in, confirm primary). Secondary, ghost and danger actions stay quiet.
-- `accent`: links, focus ring, the selected segment tint and source metadata. Never a fill on buttons, rows or cards.
+- `action-primary`: the primary action of a view (Save, Add a character, Sign in, confirm primary) uses the blue `accent` and its ink; secondary, ghost and danger actions stay quiet.
+- `accent`: primary buttons, links, focus ring, brand mark, sidebar icons and source metadata. Surfaces stay neutral without shadows.
 - `ok` / `warn` / `danger` / `run`: real state only, as dot, pill tint or text (connected, restart pending, limited tool, destructive delete).
 - `shadow`: none; dialogs, save bar and toasts are separated by a hairline and surface step, never elevation blur. Scrim is `--scrim`.
 
