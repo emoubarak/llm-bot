@@ -9,42 +9,45 @@
 <link rel="icon" href="/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <!-- the phone's status bar takes the page's background; the in-page theme switch rewrites both (syncThemeColor) -->
-<meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f5f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
 <style>
 :root{color-scheme:light;
 --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
 --font-d:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",system-ui,sans-serif;
 --font-m:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
---r:18px;--r-s:10px;--ease:cubic-bezier(.23,1,.32,1);
---bg:#f5f5f7;--elev:#ffffff;--zone:rgba(118,118,128,.08);--side:rgba(242,242,247,.78);--bg2:rgba(118,118,128,.12);--card:#ffffff;--card2:#fafafc;
---fg:#1d1d1f;--mut:#6e6e73;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.12);
---acc:#0071e3;--accfg:#ffffff;--accsoft:rgba(0,113,227,.10);--acc2:#0077ed;
---shadow:0 1px 2px rgba(0,0,0,.04),0 2px 12px rgba(0,0,0,.04);--shadow2:0 2px 6px rgba(0,0,0,.05),0 12px 32px rgba(0,0,0,.08);
---ok:#248a3d;--okb:rgba(52,199,89,.14);--warn:#c45f00;--warnb:rgba(255,149,0,.16);--bad:#d70015;--badb:rgba(255,59,48,.12);
---run:#0066cc;--runb:rgba(0,122,255,.12);--idle:#6e6e73;--idleb:rgba(118,118,128,.12)}
+--r:14px;--r-s:8px;--ease:cubic-bezier(.23,1,.32,1);
+--bg:#f5f5f6;--elev:#ffffff;--zone:#f1f1f3;--side:#efeff1;--bg2:rgba(20,20,20,.06);--card:#ffffff;--card2:#fafafa;
+--fg:#1c1c1e;--mut:#5f5f64;--line:rgba(20,20,20,.075);--line2:rgba(20,20,20,.13);
+--acc:#0066cc;--accfg:#ffffff;--accsoft:rgba(0,102,204,.10);--acc2:#0055aa;
+--action:#1a1a1a;--action-ink:#ffffff;--action-hover:#2c2c2e;
+--sel:rgba(20,20,20,.08);--segon:#ffffff;--swtrack:#d6d6d9;--thumb:#ffffff;--scrim:rgba(20,20,20,.45);--paper:#ffffff;
+--ok:#186f3b;--okb:rgba(24,111,59,.11);--warn:#9a4d00;--warnb:rgba(154,77,0,.11);--bad:#bd261f;--badb:rgba(189,38,31,.10);
+--run:#0066cc;--runb:rgba(0,102,204,.10);--idle:#5f5f64;--idleb:rgba(20,20,20,.06)}
 :root[data-theme="dark"]{color-scheme:dark;
---bg:#000000;--elev:#2c2c2e;--zone:rgba(118,118,128,.16);--side:rgba(28,28,30,.72);--bg2:rgba(118,118,128,.24);--card:#1c1c1e;--card2:#242426;
---fg:#f5f5f7;--mut:#98989d;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.14);
---acc:#0a84ff;--accfg:#ffffff;--accsoft:rgba(10,132,255,.18);--acc2:#3395ff;
---shadow:0 0 0 .5px rgba(255,255,255,.06),0 2px 12px rgba(0,0,0,.4);--shadow2:0 0 0 .5px rgba(255,255,255,.08),0 16px 40px rgba(0,0,0,.6);
---ok:#30d158;--okb:rgba(48,209,88,.16);--warn:#ff9f0a;--warnb:rgba(255,159,10,.18);--bad:#ff453a;--badb:rgba(255,69,58,.18);
---run:#64d2ff;--runb:rgba(100,210,255,.15);--idle:#98989d;--idleb:rgba(118,118,128,.24)}
+--bg:#141414;--elev:#1d1d1d;--zone:#181818;--side:#141414;--bg2:rgba(255,255,255,.07);--card:#1a1a1a;--card2:#202020;
+--fg:#f2f2f2;--mut:#a3a3a7;--line:rgba(255,255,255,.065);--line2:rgba(255,255,255,.11);
+--acc:#64d2ff;--accfg:#0b0b0b;--accsoft:rgba(100,210,255,.14);--acc2:#8adeff;
+--action:#f0f0f0;--action-ink:#141414;--action-hover:#ffffff;
+--sel:rgba(255,255,255,.10);--segon:rgba(255,255,255,.10);--swtrack:#3a3a3c;--thumb:#f2f2f2;--scrim:rgba(0,0,0,.6);--paper:#ffffff;
+--ok:#4cc38a;--okb:rgba(76,195,138,.13);--warn:#e8a13d;--warnb:rgba(232,161,61,.14);--bad:#ff6b63;--badb:rgba(255,107,99,.13);
+--run:#64d2ff;--runb:rgba(100,210,255,.14);--idle:#a3a3a7;--idleb:rgba(255,255,255,.07)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
---bg:#000000;--elev:#2c2c2e;--zone:rgba(118,118,128,.16);--side:rgba(28,28,30,.72);--bg2:rgba(118,118,128,.24);--card:#1c1c1e;--card2:#242426;
---fg:#f5f5f7;--mut:#98989d;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.14);
---acc:#0a84ff;--accfg:#ffffff;--accsoft:rgba(10,132,255,.18);--acc2:#3395ff;
---shadow:0 0 0 .5px rgba(255,255,255,.06),0 2px 12px rgba(0,0,0,.4);--shadow2:0 0 0 .5px rgba(255,255,255,.08),0 16px 40px rgba(0,0,0,.6);
---ok:#30d158;--okb:rgba(48,209,88,.16);--warn:#ff9f0a;--warnb:rgba(255,159,10,.18);--bad:#ff453a;--badb:rgba(255,69,58,.18);
---run:#64d2ff;--runb:rgba(100,210,255,.15);--idle:#98989d;--idleb:rgba(118,118,128,.24)}}
+--bg:#141414;--elev:#1d1d1d;--zone:#181818;--side:#141414;--bg2:rgba(255,255,255,.07);--card:#1a1a1a;--card2:#202020;
+--fg:#f2f2f2;--mut:#a3a3a7;--line:rgba(255,255,255,.065);--line2:rgba(255,255,255,.11);
+--acc:#64d2ff;--accfg:#0b0b0b;--accsoft:rgba(100,210,255,.14);--acc2:#8adeff;
+--action:#f0f0f0;--action-ink:#141414;--action-hover:#ffffff;
+--sel:rgba(255,255,255,.10);--segon:rgba(255,255,255,.10);--swtrack:#3a3a3c;--thumb:#f2f2f2;--scrim:rgba(0,0,0,.6);--paper:#ffffff;
+--ok:#4cc38a;--okb:rgba(76,195,138,.13);--warn:#e8a13d;--warnb:rgba(232,161,61,.14);--bad:#ff6b63;--badb:rgba(255,107,99,.13);
+--run:#64d2ff;--runb:rgba(100,210,255,.14);--idle:#a3a3a7;--idleb:rgba(255,255,255,.07)}}
 
 *{box-sizing:border-box}
 html{scroll-padding-top:16px}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.47 var(--font);letter-spacing:-.011em;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.47 var(--font);letter-spacing:-.006em;-webkit-font-smoothing:antialiased}
 h1,h2,h3{font-family:var(--font-d);margin:0}
-h1{font-size:34px;line-height:1.12;font-weight:700;letter-spacing:-.028em}
-h2{font-size:22px;font-weight:600;letter-spacing:-.024em}
-h3{font-size:17px;font-weight:600;letter-spacing:-.02em}
+h1{font-size:28px;line-height:1.15;font-weight:600;letter-spacing:-.02em}
+h2{font-size:22px;font-weight:600;letter-spacing:-.018em}
+h3{font-size:17px;font-weight:600;letter-spacing:-.012em}
 p{margin:0}
 code{font:12.5px var(--font-m);letter-spacing:0;background:var(--bg2);border-radius:6px;padding:1px 6px}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
@@ -52,74 +55,71 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 .muted{color:var(--mut)}
 [hidden]{display:none!important}
 
-.card{background:var(--card);border-radius:var(--r);padding:20px 22px;box-shadow:var(--shadow)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px}
 .pill{border-radius:99px;padding:3px 10px 3px 8px;font-size:12px;font-weight:600;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;letter-spacing:0}
 .pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .pill.idle{background:var(--idleb);color:var(--idle)}.pill.run{background:var(--runb);color:var(--run)}
 .pill.warn{background:var(--warnb);color:var(--warn)}.pill.ok{background:var(--okb);color:var(--ok)}.pill.bad{background:var(--badb);color:var(--bad)}
-/* a pill that opens its tool: 32 px drawn, 44 px to the finger (the zone overflows into the gaps) */
+/* a pill that opens its tool: 32 px drawn, 44 px to the finger via its padding on touch */
 .pill-btn{border:0;font-family:inherit;min-height:32px;padding:4px 12px 4px 10px;cursor:pointer;position:relative}
-.pill-btn::after{content:"";position:absolute;inset:-6px -4px}
-@media (hover:hover) and (pointer:fine){.pill-btn:hover{box-shadow:inset 0 0 0 1px currentColor}}
+@media (hover:hover) and (pointer:fine){.pill-btn:hover{filter:brightness(.95)}}
 .tool.flash{animation:flash 1.6s ease}
 @keyframes flash{0%,45%{background:var(--accsoft)}100%{background:transparent}}
 
 .btn{border:0;background:var(--bg2);color:var(--fg);border-radius:var(--r-s);padding:8px 15px;font:inherit;font-size:14px;font-weight:600;letter-spacing:-.01em;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;
   transition:transform .16s var(--ease),background-color .2s ease,color .2s ease}
 .btn:active{transform:scale(.97)}
-.btn.pri{background:var(--acc);color:var(--accfg)}
+.btn.pri{background:var(--action);color:var(--action-ink)}
 .btn.ghost{background:transparent;color:var(--mut)}
 .btn.bad{background:var(--badb);color:var(--bad)}
 .btn.sm{padding:5px 11px;font-size:13px}
 .btn.icon-btn{width:44px;height:44px;padding:0;border-radius:50%}.btn.icon-btn .ic svg{width:21px;height:21px}
 .btn[disabled]{opacity:.38;cursor:default;transform:none}
-@media (hover:hover) and (pointer:fine){.btn:hover{background:color-mix(in srgb,var(--bg2) 100%,var(--fg) 7%)}.btn.pri:hover{background:var(--acc2)}
+@media (hover:hover) and (pointer:fine){.btn:hover{background:color-mix(in srgb,var(--bg2) 100%,var(--fg) 7%)}.btn.pri:hover{background:var(--action-hover)}
   .btn.ghost:hover{background:var(--bg2);color:var(--fg)}.btn.bad:hover{background:color-mix(in srgb,var(--badb) 100%,var(--bad) 12%)}}
-:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:2px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 
-input[type=text],input[type=password],input[type=number],input[type=url],input[type=tel],input[type=search],textarea,select{width:100%;border:1px solid transparent;background:var(--zone);color:var(--fg);border-radius:var(--r-s);
-  padding:9px 12px;font:inherit;font-size:14px;letter-spacing:-.01em;transition:box-shadow .2s ease,background-color .2s ease}
+input[type=text],input[type=password],input[type=number],input[type=url],input[type=tel],input[type=search],textarea{width:100%;border:1px solid var(--line2);background:var(--zone);color:var(--fg);border-radius:var(--r-s);
+  padding:9px 12px;font:inherit;font-size:14px;letter-spacing:-.01em;transition:background-color .2s ease}
 textarea{resize:vertical;min-height:64px;line-height:1.4}
-input:focus,select:focus,textarea:focus{outline:0;background:var(--card);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 35%,transparent)}
+input:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:0;background:var(--card)}
 input::placeholder,textarea::placeholder{color:var(--mut);opacity:.8}
 .f{display:grid;gap:6px}
 .f>label{font-size:13px;font-weight:600}
 .help{font-size:13px;color:var(--mut)}
-.meta{font-size:12px;color:var(--mut);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.meta{font-size:12px;color:var(--mut);display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .meta .src{color:var(--acc);font-weight:600}
 .meta button{all:unset;cursor:pointer;color:var(--acc);font-weight:600}
-.meta button:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:2px;border-radius:4px}
+.meta button:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:4px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 
 .seg{display:inline-flex;gap:2px;background:var(--bg2);padding:2px;border-radius:10px;flex-wrap:wrap;justify-self:start;max-width:100%}
 .seg button{border:0;background:transparent;color:var(--fg);padding:6px 16px;border-radius:8px;font:inherit;font-size:13px;font-weight:500;cursor:pointer}
-.seg button.on{background:var(--card);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.04)}
-:root[data-theme="dark"] .seg button.on{background:#636366}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .seg button.on{background:#636366}}
+.seg button.on{background:var(--segon);font-weight:600}
 
-/* interrupteur */
-.sw{position:relative;width:46px;height:28px;flex:none}
-.sw input{position:absolute;inset:0;opacity:.011;margin:0;cursor:pointer;width:100%;height:100%;z-index:1;-webkit-appearance:none;appearance:none;background:transparent;border:0}
-.sw i{position:absolute;inset:0;border-radius:99px;background:var(--bg2);transition:background-color .2s ease}
-.sw i::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .22s var(--ease)}
-.sw input:checked+i{background:var(--ok)}
-.sw input:checked+i::after{transform:translateX(18px)}
-.sw input:focus-visible+i{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:2px}
-.sw input:disabled{cursor:default}.sw input:disabled+i{opacity:.45}
+/* switch: button role=switch, 28 px track drawn inside a 44 px target */
+.sw{position:relative;width:52px;height:44px;flex:none;border:0;background:none;padding:0;cursor:pointer;border-radius:12px}
+.sw i{position:absolute;left:3px;right:3px;top:8px;height:28px;border-radius:99px;background:var(--swtrack);transition:background-color .2s ease}
+.sw i::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:var(--thumb);transition:transform .22s var(--ease)}
+.sw[aria-checked="true"] i{background:var(--ok)}
+.sw[aria-checked="true"] i::after{transform:translateX(18px)}
+.sw:disabled{cursor:default;opacity:.45}
 
-/* mise en page */
+/* layout */
 .app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;min-height:100dvh}
-.side{position:sticky;top:0;height:100vh;height:100dvh;padding:22px 14px;display:flex;flex-direction:column;gap:6px;background:var(--side);backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%);box-shadow:inset -.5px 0 0 var(--line2)}
-.side .brand{padding:4px 10px 16px;font-family:var(--font-d);font-size:17px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:10px}
-.side .brand b{width:30px;height:30px;border-radius:9px;background:var(--acc);color:var(--accfg);display:grid;place-items:center;font-size:16px}
+.side{position:sticky;top:0;height:100vh;height:100dvh;padding:22px 14px;display:flex;flex-direction:column;gap:6px;background:var(--side);border-right:1px solid var(--line)}
+.side .brand{padding:4px 10px 16px;font-family:var(--font-d);font-size:17px;font-weight:600;letter-spacing:-.015em;display:flex;align-items:center;gap:10px}
+.side .brand .ic{width:30px;height:30px;border-radius:8px;background:var(--action);color:var(--action-ink)}
+.side .brand .ic svg{width:17px;height:17px}
 .side nav{display:grid;gap:2px}
 .side nav button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:8px 10px;min-height:36px;border-radius:8px;color:var(--fg);font-size:14px;font-weight:500;cursor:pointer;transition:background-color .15s ease}
-.side nav button:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:1px}
-.side nav button.on{background:var(--bg2);font-weight:600}
+.side nav button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.side nav button.on{background:var(--sel);font-weight:600}
 @media (hover:hover) and (pointer:fine){.side nav button:hover{background:var(--zone)}}
 .side nav .badge{margin-left:auto}
-.ic{display:inline-grid;place-items:center;flex:none}.ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.side nav button .ic{color:var(--acc)}
+.ic{display:inline-grid;place-items:center;flex:none}.ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.side nav button .ic{color:var(--mut)}
+.side nav button.on .ic{color:var(--fg)}
 .side nav .lbl-s,.head-acts{display:none}
 .side .foot{margin-top:auto;display:grid;gap:6px}
 .install-slot:empty{display:none}
@@ -127,8 +127,8 @@ input::placeholder,textarea::placeholder{color:var(--mut);opacity:.8}
 main{padding:34px 36px 140px;max-width:880px;width:100%}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
 .head p{color:var(--mut);margin-top:6px;max-width:56ch}
-.fold{background:var(--card);border-radius:var(--r-s);padding:0 14px;box-shadow:var(--shadow)}
-.fold summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:14px;color:var(--acc)}
+.fold{background:var(--card);border:1px solid var(--line);border-radius:var(--r-s);padding:0 14px}
+.fold summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:14px;color:var(--fg)}
 .fold p{padding:0 0 14px}
 section.page{display:none;gap:16px;animation:in .22s var(--ease)}
 section.page.on{display:grid}
@@ -141,23 +141,24 @@ section.page.on{display:grid}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .stat{display:grid;gap:2px}
 .stat .k{font-size:12px;font-weight:600;color:var(--mut)}
-.stat .v{font-family:var(--font-d);font-size:24px;font-weight:700;letter-spacing:-.024em;overflow-wrap:anywhere}
+.stat .v{font-family:var(--font-d);font-size:24px;font-weight:600;letter-spacing:-.018em;overflow-wrap:anywhere}
 .stat .s{font-size:13px;color:var(--mut);overflow-wrap:anywhere}
 .cards3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
 .banner{border-radius:var(--r-s);padding:12px 16px;font-size:14px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
-.banner.warn{background:var(--warnb);color:var(--warn)}.banner.bad{background:var(--badb);color:var(--bad)}.banner.ok{background:var(--okb);color:var(--ok)}
+.banner.warn{background:var(--warnb);color:var(--fg)}.banner.bad{background:var(--badb);color:var(--fg)}.banner.ok{background:var(--okb);color:var(--fg)}
 .banner b{font-weight:600}
 
-/* liste d'outils */
-.tools{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
-.tools h4{margin:0;padding:14px 20px 8px;font-size:12px;font-weight:600;color:var(--mut);background:var(--card2)}
-.tool{padding:14px 20px;display:grid;gap:10px;box-shadow:0 -.5px 0 var(--line2)}
+/* tool and people lists */
+.tools{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.tools h4{margin:0;padding:12px 20px 8px;font-size:13px;font-weight:600;color:var(--mut);background:var(--card2);border-bottom:1px solid var(--line)}
+.tool{padding:14px 20px;display:grid;gap:10px;border-top:1px solid var(--line)}
+.tools h4+.tool{border-top:0}
 .tool .top{display:flex;gap:14px;align-items:center}
 .tool .txt{flex:1;min-width:0}
 .tool .name{font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .tool .name .pill{white-space:normal}
 .tool .help{margin-top:1px}
-.person{padding:12px 20px;display:flex;gap:14px;align-items:center;box-shadow:0 -.5px 0 var(--line2)}
+.person{padding:12px 20px;display:flex;gap:14px;align-items:center;border-top:1px solid var(--line)}
 .person .av{flex:none;width:56px;height:56px;border-radius:50%;background:var(--zone);display:grid;place-items:center;overflow:hidden;font-weight:600;font-size:18px;color:var(--mut)}
 .person .av img{width:100%;height:100%;object-fit:cover}
 .person .txt{flex:1;min-width:0}
@@ -172,28 +173,29 @@ section.page.on{display:grid}
 .tool img{max-width:100%;max-height:200px;border-radius:8px}
 .tool .keybox{padding:12px;border-radius:var(--r-s);background:var(--zone);display:grid;gap:8px}
 
-/* barre d'enregistrement */
+/* save bar */
 .savebar{position:fixed;left:248px;right:0;bottom:0;padding:12px 36px calc(12px + env(safe-area-inset-bottom));display:flex;justify-content:center;pointer-events:none;z-index:5}
-.savebar .in{pointer-events:auto;max-width:880px;width:100%;display:flex;align-items:center;gap:12px;justify-content:space-between;background:var(--side);backdrop-filter:blur(30px) saturate(180%);-webkit-backdrop-filter:blur(30px) saturate(180%);
-  border-radius:14px;padding:10px 12px 10px 18px;box-shadow:var(--shadow2);transform:translateY(0);transition:transform .25s var(--ease),opacity .2s ease}
+.savebar .in{pointer-events:auto;max-width:880px;width:100%;display:flex;align-items:center;gap:12px;justify-content:space-between;background:var(--card);border:1px solid var(--line2);
+  border-radius:12px;padding:10px 12px 10px 18px;transform:translateY(0);transition:transform .25s var(--ease),opacity .2s ease}
 .savebar .in .txt{font-weight:600;font-size:14px}
 .savebar .in .err{color:var(--bad);font-size:13px;font-weight:500}
 
 .toast{position:fixed;right:20px;top:calc(20px + env(safe-area-inset-top));z-index:20;display:grid;gap:8px;pointer-events:none}
-.toast div{background:var(--card);box-shadow:var(--shadow2);border-radius:12px;padding:11px 16px;font-size:14px;font-weight:500;max-width:360px;animation:in .22s var(--ease)}
-.toast .ok{border-left:4px solid var(--ok)}.toast .bad{border-left:4px solid var(--bad)}
+.toast div{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:11px 16px;font-size:14px;font-weight:500;max-width:360px;animation:in .22s var(--ease)}
+.toast .ok::before,.toast .bad::before{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:var(--ok)}
+.toast .bad::before{background:var(--bad)}
 
 /* dialogs: native <dialog> (Escape and Android's back gesture close it, focus returns to the button) */
 dialog.modal{border:0;padding:0;background:transparent;color:var(--fg);width:min(420px,calc(100% - 32px));max-width:none;max-height:none;overflow:visible}
-dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
+dialog.modal::backdrop{background:var(--scrim);animation:fade .18s ease}
 @keyframes fade{from{opacity:0}to{opacity:1}}
-.modal .box{background:var(--elev);border-radius:var(--r);box-shadow:var(--shadow2);padding:24px;display:grid;gap:14px;animation:pop .22s var(--ease);
+.modal .box{background:var(--elev);border:1px solid var(--line2);border-radius:var(--r);padding:24px;display:grid;gap:14px;animation:pop .22s var(--ease);
   max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain}
 @keyframes pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
-.modal .box img{width:100%;max-width:300px;justify-self:center;border-radius:10px;background:#fff;padding:8px}
+.modal .box img{width:100%;max-width:300px;justify-self:center;border-radius:10px;background:var(--paper);padding:8px}
 .modal .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 
-/* connexion */
+/* login */
 .login{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom))}
 .login .card{width:100%;max-width:380px;display:grid;gap:16px;padding:28px}
 .login .help:empty{display:none}
@@ -201,17 +203,17 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
 @media (max-width:820px){
   /* phone: tab bar at the bottom (within thumb reach), content under the status bar */
   .app{grid-template-columns:1fr}
-  .side{position:fixed;left:0;right:0;bottom:0;top:auto;height:auto;z-index:6;flex-direction:row;gap:0;
-    padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);box-shadow:inset 0 .5px 0 var(--line2)}
+  .side{position:fixed;left:0;right:0;bottom:0;top:auto;height:auto;z-index:6;flex-direction:row;gap:0;border-right:0;border-top:1px solid var(--line);
+    padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
   .side .brand,.side .foot{display:none}
   .side nav{display:flex;gap:0;flex:1}
   .side nav button{flex:1 1 auto;min-width:0;position:relative;flex-direction:column;justify-content:center;gap:3px;min-height:58px;padding:6px 2px 5px;border-radius:0;
     color:var(--mut);font-size:12px;font-weight:500;letter-spacing:-.01em;text-align:center;-webkit-tap-highlight-color:transparent}
   .side nav button .ic{color:inherit}
   .side nav button .ic svg{width:24px;height:24px}
-  .side nav button.on{background:transparent;color:var(--acc);font-weight:600}
+  .side nav button.on{background:transparent;color:var(--fg);font-weight:600}
   .side nav .lbl{display:none}.side nav .lbl-s{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .side nav .badge{position:absolute;top:7px;left:calc(50% + 9px);margin:0;width:10px;height:10px;padding:0;font-size:0;background:var(--warn);box-shadow:0 0 0 2px var(--bg)}
+  .side nav .badge{position:absolute;top:7px;left:calc(50% + 9px);margin:0;width:10px;height:10px;padding:0;font-size:12px;line-height:0;color:transparent;overflow:hidden;white-space:nowrap;background:var(--warn);outline:2px solid var(--bg)}
   .side nav .badge::before{display:none}
   main{padding:calc(14px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(84px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
   .app.dirty main{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
@@ -220,7 +222,7 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
   .head>div:first-child{display:contents}
   .head>div:first-child>p{grid-column:1/-1}
   .head-acts{display:flex;gap:8px;align-items:center;grid-row:1;grid-column:2}
-  h1{font-size:28px}
+  h1{font-size:26px}
   .savebar{left:0;bottom:calc(58px + env(safe-area-inset-bottom));padding:8px max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left))}
   .savebar .in{padding:8px 8px 8px 14px;gap:10px}
   .savebar .in .txt{font-size:13px;line-height:1.3}
@@ -240,14 +242,13 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
 }
 /* touch screen: 44 px touch targets, 16 px field text (no zoom on focus) */
 @media (pointer:coarse){
-  .btn,.btn.sm{min-height:44px}
+  .btn,.btn.sm,.pill-btn{min-height:44px}
   .btn.sm{padding:8px 14px;font-size:14px}
-  .seg button{min-height:42px}
+  .seg button{min-height:44px}
   .meta{row-gap:10px}
   .meta button{padding:13px 4px;margin:-13px -4px}
-  .sw input{top:-8px;left:-6px;width:calc(100% + 12px);height:calc(100% + 16px)}
-  input:not([type=checkbox]),textarea,select{font-size:16px}
-  input:not([type=checkbox]),select{min-height:44px}
+  input:not([type=file]),textarea{font-size:16px}
+  input:not([type=file]){min-height:44px}
   .row{gap:12px}
 }
 @media (max-width:820px) and (pointer:coarse){
@@ -259,9 +260,8 @@ dialog.modal::backdrop{background:rgba(0,0,0,.5);animation:fade .18s ease}
 /* framed by a launcher: it shows the app's name and switches the theme */
 .in-hub .side .brand,.in-hub .install-slot,.in-hub [aria-label="Switch between light and dark theme"]{display:none}
 .in-hub .side nav{margin-top:0}
-details.all-tools summary{cursor:pointer;color:var(--mut);font-size:13px;padding:10px 0 2px}
+details.all-tools summary{cursor:pointer;color:var(--mut);font-size:13px;min-height:44px;display:flex;align-items:center;padding:8px 0 2px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-@media (prefers-reduced-transparency:reduce){.side,.savebar .in{backdrop-filter:none;-webkit-backdrop-filter:none}}
 </style>
 </head>
 <body>
@@ -369,7 +369,7 @@ function confirmBox(title, text, okLabel, danger) {
 }
 
 /* ---------- theme ---------- */
-const BAR = { light: "#f5f5f7", dark: "#000000" };   // the page background, for the phone's status bar
+const BAR = { light: "#f5f5f6", dark: "#141414" };   // the page background, for the phone's status bar
 function syncThemeColor() {
   const t = document.documentElement.dataset.theme;
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = BAR[t || (m.media.includes("dark") ? "dark" : "light")];
@@ -460,6 +460,7 @@ const TRY = {
 
 /* ---------- icons (Lucide, ISC license) ---------- */
 const ICONS = {
+  brand: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   overview: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
   provider: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
   tools: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
@@ -541,7 +542,6 @@ function meta(key) {
   const bits = [];
   if (!f.live) bits.push(h("span", { class: "restart" }, "Applies after restart"));
   if (f.source === "page" || D.reset.has(key)) {
-    if (bits.length) bits.push(h("span", null, "·"));
     bits.push(h("span", { class: "src" }, D.reset.has(key) ? "Goes back to the .env file when saved" : "Changed here"));
     if (!D.reset.has(key)) bits.push(h("button", { type: "button", onclick: () => { D.reset.add(key); const e = S.fields[key].env_value; if (f.kind !== "secret") D.values[key] = JSON.parse(JSON.stringify(e)); delete D.secretNew[key]; D.secretClear.delete(key); render(); } }, "Reset to .env"));
     else bits.push(h("button", { type: "button", onclick: () => { D.reset.delete(key); if (f.kind !== "secret") D.values[key] = JSON.parse(JSON.stringify(f.value)); render(); } }, "Cancel"));
@@ -572,12 +572,16 @@ function textField(key, opts = {}) {
   }
   return h("div", { class: "f" }, h("label", { for: id }, label), el, h("div", { class: "help" }, help), meta(key));
 }
+function switchBtn(id, checked, onchange, opts = {}) {
+  return h("button", { id, class: "sw", type: "button", role: "switch", "aria-checked": checked ? "true" : "false", "aria-label": opts.label || null, disabled: !!opts.disabled,
+    onclick: () => { if (!opts.disabled) onchange(!checked); } }, h("i"));
+}
 function boolField(key) {
   const [label, help] = DEF[key];
   const id = "f-" + key;
-  return h("div", { class: "f" }, h("div", { class: "row", style: "justify-content:space-between;flex-wrap:nowrap;gap:16px" },
+  return h("div", { class: "f" }, h("div", { class: "row", style: "justify-content:space-between;flex-wrap:nowrap;gap:16px;align-items:center" },
     h("div", null, h("label", { for: id, style: "font-size:14px;font-weight:600" }, label), h("div", { class: "help" }, help)),
-    h("span", { class: "sw" }, h("input", { id, type: "checkbox", role: "switch", checked: !!D.values[key], onchange: e => { D.values[key] = e.target.checked; D.reset.delete(key); render(); } }), h("i"))), meta(key));
+    switchBtn(id, !!D.values[key], v => { D.values[key] = v; D.reset.delete(key); render(); })), meta(key));
 }
 function choiceField(key, options) {
   const [label, help] = DEF[key];
@@ -626,10 +630,10 @@ function pageOverview() {
   const waiting = (st.pending_notes || []).filter(n => n.waiting_too_long);
   if (waiting.length) out.push(h("div", { class: "banner warn" }, h("span", null, h("b", null, "Notes waiting "), "half an hour or more: " + waiting.map(n => n.note + " (" + n.waiting_minutes + " min)").join(", ") + ".")));
   out.push(h("div", { class: "cards3" },
-    statCard("Provider", st.provider === "local" ? "Local server" : st.provider === "custom" ? "Custom endpoint" : "OpenRouter", st.chat_model + (st.fallback_model ? " · fallback: " + st.fallback_model : "")),
+    statCard("Provider", st.provider === "local" ? "Local server" : st.provider === "custom" ? "Custom endpoint" : "OpenRouter", st.chat_model + (st.fallback_model ? " / fallback: " + st.fallback_model : "")),
     statCard("Signal", sigPill, sig ? (sig.phone_number || "No number") : "", null),
-    statCard("In the database", plural(st.messages, "message", "messages"), plural(st.chats, "conversation", "conversations") + " · last: " + ago(st.last_message_ts)),
-    statCard("Bot cost", money(st.cost_24h), "over 24 h · " + money(st.cost_30d) + " over 30 days"),
+    statCard("In the database", plural(st.messages, "message", "messages"), plural(st.chats, "conversation", "conversations") + ", last: " + ago(st.last_message_ts)),
+    statCard("Bot cost", money(st.cost_24h), "over 24 h, " + money(st.cost_30d) + " over 30 days"),
     statCard("Running for", duration(st.uptime_seconds), "The bot is called \u201c" + st.bot_name + "\u201d")));
   const missing = S.tools.filter(t => !t.locked && !t.working && t.enabled);
   const off = S.tools.filter(t => !t.locked && !t.enabled).length;
@@ -637,7 +641,7 @@ function pageOverview() {
   const pills = list => h("div", { class: "row", style: "gap:12px 8px;margin-top:10px" }, list.map(pill));
   // calm tools are one line; only those that do not work stand out
   out.push(h("div", { class: "card" }, h("h3", null, "Tools"),
-    h("p", { class: "lead" }, S.tools.filter(t => t.locked || t.working).length + " working" + (off ? " · " + off + " off" : "") + (missing.length ? " · " + missing.length + " limited" : "")),
+    h("p", { class: "lead" }, S.tools.filter(t => t.locked || t.working).length + " working" + (off ? ", " + off + " off" : "") + (missing.length ? ", " + missing.length + " limited" : "")),
     missing.length ? pills(missing) : null,
     missing.length ? h("div", { style: "display:grid;gap:4px;margin-top:12px" }, missing.filter(t => t.reason).map(t => h("p", { class: "help" }, h("b", { style: "color:var(--warn);font-weight:600" }, t.label + ": "), t.reason))) : null,
     h("details", { class: "all-tools", open: toolsListOpen, ontoggle: e => { toolsListOpen = e.target.open; } }, h("summary", null, "All " + S.tools.length + " tools"), pills(S.tools))));
@@ -681,7 +685,7 @@ function toolRow(t) {
     : !on ? h("span", { class: "pill idle" }, "Off")
     : t.reason && !S.tools.find(x => x.name === t.name).working ? h("span", { class: "pill warn" }, t.reason)
     : null;  // plain on/off is what the switch already shows
-  const sw = h("span", { class: "sw" }, h("input", { id: "t-" + t.name, type: "checkbox", role: "switch", checked: on, disabled: t.locked, "aria-label": t.label, onchange: e => { if (e.target.checked) D.tools.delete(t.name); else D.tools.add(t.name); render(); } }), h("i"));
+  const sw = switchBtn("t-" + t.name, on, v => { if (v) D.tools.delete(t.name); else D.tools.add(t.name); render(); }, { label: t.label, disabled: t.locked });
   const tr = TRY[t.name];
   const open = tryState[t.name] && tryState[t.name].open;
   const parts = [h("div", { class: "top" }, h("div", { class: "txt" }, h("div", { class: "name", title: on ? "On" : "Off" }, t.label, state), h("div", { class: "help" }, t.help)),
@@ -714,7 +718,7 @@ function pageTools() {
   const groups = {};
   for (const t of S.tools) (groups[t.group] = groups[t.group] || []).push(t);
   const out = [h("div", { class: "card" }, boolField("web_tools"))];
-  for (const g of ["Projects", "Internet", "Images", "Conversation", "Utilities"]) { const list = groups[g] || []; if (list.length) out.push(h("div", { class: "tools" }, h("h4", null, g.toUpperCase()), list.map(toolRow))); }
+  for (const g of ["Projects", "Internet", "Images", "Conversation", "Utilities"]) { const list = groups[g] || []; if (list.length) out.push(h("div", { class: "tools" }, h("h4", null, g), list.map(toolRow))); }
   out.push(h("p", { class: "help" }, "A tool that is off is no longer offered to the bot, which no longer knows it exists. Trying a tool costs nothing."));
   return out;
 }
@@ -753,7 +757,7 @@ async function resizedPhoto(file) {
 }
 async function setPhoto(p, file) {
   if (!file) return;
-  peopleBusy[p.person] = "Saving…"; render();
+  peopleBusy[p.person] = "Saving " + file.name + "…"; render();
   try {
     await api("POST", "/api/people/photo", { person: p.person, name: p.names[0], photo: await resizedPhoto(file) });
     toast("Photo of " + p.names[0] + " saved");
@@ -775,9 +779,10 @@ function characterDialog(p) {   // p: an existing character, or null for a new o
   const name = h("input", { id: "ch-name", type: "text", autocomplete: "off", spellcheck: false, value: p ? p.names[0] : "", placeholder: "Jul, Zizou, the neighbour's cat…" });
   const aliases = h("input", { id: "ch-aliases", type: "text", autocomplete: "off", spellcheck: false, value: p ? p.nicknames.join(", ") : "", placeholder: "Le J, the J" });
   const prev = h("img", { class: "char-prev", alt: "", hidden: !p, src: p ? "/api/people/photo?person=" + encodeURIComponent(p.person) + "&t=" + p.photo_ts : "" });
+  const chosen = h("span", { class: "help" });
   const file = h("input", { type: "file", accept: "image/*", onchange: async e => {
     const f = e.target.files[0]; if (!f) return;
-    try { photo = await resizedPhoto(f); prev.src = photo; prev.hidden = false; pick.textContent = "Change photo"; err.textContent = ""; }
+    try { photo = await resizedPhoto(f); prev.src = photo; prev.hidden = false; pick.textContent = "Change photo"; chosen.textContent = f.name; err.textContent = ""; }
     catch (x) { err.textContent = x.message; }
   } });
   const pick = h("button", { class: "btn sm", type: "button", onclick: () => file.click() }, p ? "Change photo" : "Choose a photo");
@@ -794,7 +799,7 @@ function characterDialog(p) {   // p: an existing character, or null for a new o
     h("p", { class: "muted" }, "Someone who is not in your groups (a celebrity, a pet, a running joke). Ask the bot for a meme with this name and it uses the photo."),
     h("div", { class: "f" }, h("label", { for: "ch-name" }, "Name"), name),
     h("div", { class: "f" }, h("label", { for: "ch-aliases" }, "Other names"), aliases, h("div", { class: "help" }, "Separated by commas. Optional.")),
-    h("div", { class: "row", style: "gap:14px;align-items:center" }, prev, pick, file), err,
+    h("div", { class: "row", style: "gap:14px;align-items:center" }, prev, pick, file, chosen), err,
     h("div", { class: "acts" }, h("button", { class: "btn", type: "button", onclick: () => d.close() }, "Cancel"), save)),
     () => { if (opener && opener.isConnected) opener.focus(); });
   for (const f of [name, aliases]) f.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save.click(); } });
@@ -804,7 +809,7 @@ function personRow(p) {
   const initials = p.names[0].split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase();
   const av = h("div", { class: "av" }, p.photo ? h("img", { src: "/api/people/photo?person=" + encodeURIComponent(p.person) + "&t=" + p.photo_ts, alt: "Photo of " + p.names[0] }) : initials);
   const id = "f-" + p.person.replace(/[^\w-]/g, "");
-  const input = h("input", { id, type: "file", accept: "image/*", onchange: e => setPhoto(p, e.target.files[0]) });
+  const input = h("input", { id, type: "file", accept: "image/*", onchange: e => { const f = e.target.files[0]; if (f) setPhoto(p, f); e.target.value = ""; } });
   const busy = peopleBusy[p.person];
   const also = [...p.names.slice(1), ...p.nicknames];
   return h("div", { class: "person" }, av,
@@ -814,7 +819,7 @@ function personRow(p) {
       h("div", { class: "help" }, p.groups.length ? "In " + p.groups.join(", ") : p.character ? "Not in your groups" : "Never seen writing in a group")),
     h("div", { class: "acts" }, input,
       p.character ? h("button", { class: "btn sm", type: "button", onclick: () => characterDialog(p) }, "Edit")
-        : h("button", { class: "btn sm" + (p.photo ? "" : " pri"), type: "button", disabled: !!busy, onclick: () => document.getElementById(id).click() }, busy || (p.photo ? "Replace" : "Add photo")),
+        : h("button", { class: "btn sm", type: "button", disabled: !!busy, onclick: () => document.getElementById(id).click() }, busy || (p.photo ? "Change photo" : "Choose a photo")),
       p.photo ? h("button", { class: "btn sm bad", type: "button", disabled: !!busy, onclick: () => removePhoto(p) }, "Remove") : null));
 }
 function pagePeople() {
@@ -822,7 +827,7 @@ function pagePeople() {
     + "In private, it then posts the result in their group. People appear here once they have written in a group the bot is in. "
     + "Characters are anyone else you want in memes, with a name and a photo. The photo is sent to the image model with each image of that person."));
   if (peopleError) return [intro, h("div", { class: "card stack" }, h("p", { class: "err" }, "Could not load the people: " + peopleError), h("div", null, h("button", { class: "btn", onclick: refreshPeople }, "Try again")))];
-  if (!people) return [intro, h("div", { class: "tools" }, h("h4", null, "PEOPLE"), h("div", { class: "person" }, h("div", { class: "av" }), h("div", { class: "txt help" }, "Loading…")))];
+  if (!people) return [intro, h("div", { class: "tools" }, h("h4", null, "People"), h("div", { class: "person" }, h("div", { class: "av" }), h("div", { class: "txt help" }, "Loading…")))];
   const addBtn = h("div", null, h("button", { class: "btn pri", type: "button", onclick: () => characterDialog(null) }, "Add a character"));
   if (!people.people.length) return [intro, addBtn, h("div", { class: "card" }, h("p", null, "Nobody yet. People appear here once they write in a group the bot is in."))];
   const q = peopleQuery.trim().toLowerCase();
@@ -831,7 +836,7 @@ function pagePeople() {
   return [intro, addBtn,
     people.signal ? null : h("p", { class: "help" }, "Signal does not answer right now: group names are missing."),
     people.people.length > 8 ? h("input", { id: "people-q", type: "search", placeholder: "Find someone (name, nickname, group)", value: peopleQuery, autocomplete: "off", oninput: e => { peopleQuery = e.target.value; render(); } }) : null,
-    h("div", { class: "tools", role: "list" }, h("h4", null, `PEOPLE · ${list.length}` + (q ? ` of ${people.people.length}` : "") + ` · ${withPhoto} with a photo`), list.map(personRow),
+    h("div", { class: "tools", role: "list" }, h("h4", null, `People (${list.length}` + (q ? ` of ${people.people.length}` : "") + `, ${withPhoto} with a photo)`), list.map(personRow),
       list.length ? null : h("div", { class: "person" }, h("div", { class: "txt help" }, "Nobody matches.")))];
 }
 
@@ -966,7 +971,7 @@ function render() {
     h("div", null, h("div", { class: "txt", id: "savecount" }, unsaved(n)), saveError ? h("div", { class: "err" }, saveError) : null),
     h("div", { class: "row", style: "flex-wrap:nowrap" }, h("button", { class: "btn", onclick: () => { resetDraft(); render(); } }, "Cancel"), h("button", { class: "btn pri", onclick: save }, "Save"))));
   root.replaceChildren(h("div", { class: "app" + (n ? " dirty" : "") },
-    h("aside", { class: "side" }, h("div", { class: "brand" }, h("b", null, "✦"), "Signal bot settings"), h("nav", { "aria-label": "Sections" }, nav),
+    h("aside", { class: "side" }, h("div", { class: "brand" }, icon("brand"), "Signal bot settings"), h("nav", { "aria-label": "Sections" }, nav),
       h("div", { class: "foot" }, h("div", { class: "install-slot" }), themeBtn("btn sm ghost", "Light / dark"))),
     h("main", null, h("div", { class: "head" }, h("div", null, h("h1", null, cur[1]), h("p", page !== "overview" && page !== "people" ? { title: "Unless noted otherwise, a change applies as soon as you save." } : null, cur[2])),
       h("div", { class: "head-acts" }, h("div", { class: "install-slot" }), themeBtn("btn ghost icon-btn", null))),
