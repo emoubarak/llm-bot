@@ -4,7 +4,7 @@
 
     mkdir -p ~/.config/containers/systemd ~/.local/share/llm-bot ~/.config/llm-bot
     chmod 700 ~/.config/llm-bot
-    git clone https://github.com/emoubarak/llm-bot.git ~/.local/share/llm-bot/src   # the running copy
+    git clone https://github.com/mahdidaemon/llm-bot.git ~/.local/share/llm-bot/src   # the running copy
     cd ~/.local/share/llm-bot/src
     cp deploy/local/*.container ~/.config/containers/systemd/
     cp deploy/local/llm-bot-update.* ~/.config/systemd/user/

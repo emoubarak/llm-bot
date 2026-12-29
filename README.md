@@ -4,7 +4,7 @@
 
 **Self-hosted AI assistant for Signal groups (chat summaries, voice transcription, image gen/edit, web search, reminders) + WhatsApp deploy notifications.**
 
-[![Tests](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/emoubarak/llm-bot/actions/workflows/tests.yml)
+[![Tests](https://github.com/mahdidaemon/llm-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/mahdidaemon/llm-bot/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3a9bff)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3a9bff)
 ![Engine](https://img.shields.io/badge/engine-OpenAI%20compatible%20%2F%20local-7c5cff)
@@ -29,7 +29,7 @@ You need [uv](https://docs.astral.sh/uv/), Python 3.11+, ffmpeg (voice notes and
 1. Get the code:
 
    ```bash
-   git clone https://github.com/emoubarak/llm-bot.git
+   git clone https://github.com/mahdidaemon/llm-bot.git
    cd llm-bot
    ```
 

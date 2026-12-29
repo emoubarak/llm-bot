@@ -77,8 +77,8 @@ def test_the_ticket_number_is_always_there(tmp_path, monkeypatch):
 def test_the_closed_ticket_link_is_in_the_message(tmp_path, monkeypatch):
     svc = service(tmp_path, text="hotfix #19 : je parle enfin à la bonne personne")
     # the API's html_url wins (it survives a repository rename)
-    renamed = {**ISSUE, "html_url": "https://github.com/emoubarak/llm-bot/issues/19"}
-    assert asyncio.run(svc.write(renamed)).endswith("\nhttps://github.com/emoubarak/llm-bot/issues/19")
+    renamed = {**ISSUE, "html_url": "https://github.com/mahdidaemon/llm-bot/issues/19"}
+    assert asyncio.run(svc.write(renamed)).endswith("\nhttps://github.com/mahdidaemon/llm-bot/issues/19")
     # a model that already wrote the link does not get it twice
     svc.llm.text = "hotfix #19 : voir https://github.com/o/llm-bot/issues/19"
     assert asyncio.run(svc.write(ISSUE)).count("https://github.com/o/llm-bot/issues/19") == 1
@@ -177,15 +177,15 @@ def test_a_renamed_repository_redirect_is_followed(tmp_path, monkeypatch):
     import httpx
 
     svc, bot = service(tmp_path), Bot()
-    svc.settings = replace(svc.settings, changelog_repo="emoubarak/signal-bot")   # the pre-rename name
+    svc.settings = replace(svc.settings, changelog_repo="emoubarak/signal-bot")   # old owner and old repo name
     svc.store.set_setting(changelog.MARKER, "1795980000")
     seen = []
 
     def handler(request):
         seen.append(str(request.url.path))
         if request.url.path == "/repos/emoubarak/signal-bot/issues":
-            return httpx.Response(301, headers={"Location": "https://api.github.com/repos/emoubarak/llm-bot/issues"})
-        assert request.url.path == "/repos/emoubarak/llm-bot/issues"
+            return httpx.Response(301, headers={"Location": "https://api.github.com/repos/mahdidaemon/llm-bot/issues"})
+        assert request.url.path == "/repos/mahdidaemon/llm-bot/issues"
         return httpx.Response(200, json=[])
 
     real = httpx.AsyncClient
@@ -194,7 +194,7 @@ def test_a_renamed_repository_redirect_is_followed(tmp_path, monkeypatch):
         return real(transport=httpx.MockTransport(handler), **kw)
     monkeypatch.setattr(httpx, "AsyncClient", factory)
     assert asyncio.run(svc.look(bot)) == 0
-    assert seen == ["/repos/emoubarak/signal-bot/issues", "/repos/emoubarak/llm-bot/issues"]
+    assert seen == ["/repos/emoubarak/signal-bot/issues", "/repos/mahdidaemon/llm-bot/issues"]
 
 
 def test_a_ticket_waits_while_the_gpu_is_busy_without_calling_the_model(tmp_path, monkeypatch):
