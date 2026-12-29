@@ -53,6 +53,8 @@ APP_FILES = {
     "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
     "/favicon.ico": ("icon-192.png", "image/png"),
+    "/fonts/Geist.woff2": ("fonts/Geist.woff2", "font/woff2"),
+    "/fonts/GeistMono.woff2": ("fonts/GeistMono.woff2", "font/woff2"),
 }
 COOKIE = "signalbot_admin"
 SESSION_SECONDS = 7 * 86400

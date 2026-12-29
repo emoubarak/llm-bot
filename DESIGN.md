@@ -2,24 +2,25 @@
 name: llm-bot admin
 mode: configure
 colors:
-  bg-canvas: { light: "#f5f5f6", dark: "#141414" }
-  bg-sidebar: { light: "#efeff1", dark: "#141414" }
-  bg-surface: { light: "#ffffff", dark: "#1a1a1a" }
-  bg-recessed: { light: "#f1f1f3", dark: "#181818" }
-  bg-control: { light: "rgba(20,20,20,0.06)", dark: "rgba(255,255,255,0.07)" }
-  border-hairline: { light: "rgba(20,20,20,0.075)", dark: "rgba(255,255,255,0.065)" }
-  border-strong: { light: "rgba(20,20,20,0.13)", dark: "rgba(255,255,255,0.11)" }
-  text-primary: { light: "#1c1c1e", dark: "#f2f2f2" }
-  text-secondary: { light: "#5f5f64", dark: "#a3a3a7" }
-  action-primary: { light: "#1a1a1a", dark: "#f0f0f0" }
-  action-primary-ink: { light: "#ffffff", dark: "#141414" }
-  accent: { light: "#0066cc", dark: "#64d2ff" }
-  ok: { light: "#186f3b", dark: "#4cc38a" }
-  warn: { light: "#9a4d00", dark: "#e8a13d" }
-  danger: { light: "#bd261f", dark: "#ff6b63" }
+  bg-rail: { light: "#f5f5f5", dark: "#050505" }
+  bg-canvas: { light: "#fcfcfc", dark: "#09090b" }
+  bg-sidebar: { light: "#f5f5f5", dark: "#050505" }
+  bg-surface: { light: "#f1f1f2", dark: "#121215" }
+  bg-recessed: { light: "#f2f2f4", dark: "#0e0e11" }
+  bg-control: { light: "rgba(9,9,11,0.06)", dark: "#1b1b1f" }
+  border-hairline: { light: "rgba(9,9,11,0.08)", dark: "rgba(255,255,255,0.08)" }
+  border-strong: { light: "rgba(9,9,11,0.15)", dark: "rgba(255,255,255,0.15)" }
+  text-primary: { light: "#09090b", dark: "#fafafa" }
+  text-secondary: { light: "#52525b", dark: "#a1a1aa" }
+  text-dim: { light: "#63636e", dark: "#82828c" }
+  action-primary: { light: "#09090b", dark: "#fafafa" }
+  action-primary-ink: { light: "#fafafa", dark: "#09090b" }
+  ok: { light: "#166534", dark: "#22c55e" }
+  warn: { light: "#92400e", dark: "#f59e0b" }
+  danger: { light: "#b91c1c", dark: "#f87171" }
 typography:
-  body: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif"
-  mono: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+  body: "'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
+  mono: "'Geist Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace"
   weights: [400, 500, 600]
   scale: "title 28/600, section 17/600, body 15/400, label 13/600, meta 12/400"
 spacing: [4, 6, 8, 10, 12, 14, 16, 18, 22, 24, 36]
@@ -36,13 +37,14 @@ icons: "inline Lucide-style SVG · 1.6px stroke · 18/24px · currentColor"
 A calm settings desk: neutral chrome everywhere, color only where it means a real state (connected, limited, warning, destructive), so the owner can scan what is wrong and change one setting without guessing.
 
 ## Chrome vs States
-- **Chrome (95 %)**: one neutral ramp per theme (light canvas `#f5f5f6`, surface `#ffffff`; dark canvas `#141414`, surface `#1a1a1a`), hairlines 6.5-13 % opacity, zero card shadows, primary action solid neutral (light dark/white, dark light/dark).
-- **States**: status pills and banners use calibrated `ok` / `warn` / `danger` / `run` tints; icons stay neutral; category and state color lives in the dot of the pill or banner text only.
+- **Chrome (95 %)**: Harness Design System v2.1 ("Monochrome Precision", Grok Bot style) — light rail `#f5f5f5`, canvas `#fcfcfc`, surface `#f1f1f2`; dark rail `#050505`, canvas `#09090b`, surface `#121215`, hairlines 8-15 % opacity, zero card shadows, zero decorative blue, primary action solid neutral (`#fafafa` / `#09090b` dark, `#09090b` / `#fafafa` light).
+- **Open Canvas**: flat lists (`.tools`, `.person`) and folded accordions (`.fold`) sit directly on the canvas with hairlines; `--card` (`#121215` / `#f1f1f2`) is kept for modals, save bar, toasts, and stat/config panels.
+- **States**: status pills and banners use calibrated `ok` / `warn` / `danger` tints; icons stay neutral; category and state color lives in the dot of the pill or banner text only.
 
 ## Token Intent (when to use / never)
-- `action-primary`: the primary action of a view (Save, Add a character, Sign in, confirm primary) uses the blue `accent` and its ink; secondary, ghost and danger actions stay quiet.
-- `accent`: primary buttons, links, focus ring, brand mark, sidebar icons and source metadata. Surfaces stay neutral without shadows.
-- `ok` / `warn` / `danger` / `run`: real state only, as dot, pill tint or text (connected, restart pending, limited tool, destructive delete).
+- `action-primary`: the primary action of a view (Save, Add a character, Sign in, confirm primary) uses the monochrome neutral action token and its ink; secondary, ghost and danger actions stay quiet.
+- `mono`: `Geist Mono` (`tabular-nums`) for counts, timings, models and technical values.
+- `ok` / `warn` / `danger`: real state only, as dot, pill tint or text (connected, restart pending, limited tool, destructive delete).
 - `shadow`: none; dialogs, save bar and toasts are separated by a hairline and surface step, never elevation blur. Scrim is `--scrim`.
 
 ## Controls & Components

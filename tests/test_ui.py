@@ -43,14 +43,16 @@ def blend(rgba, base):
 
 class TokensAndContrast(unittest.TestCase):
     def test_neutral_ramps_and_docs(self):
-        self.assertIn('--bg:#f5f5f6;', CSS)
-        self.assertIn('--bg:#141414;', CSS)
-        self.assertIn('--card:#ffffff;', CSS)
-        self.assertIn('--card:#1a1a1a;', CSS)
+        self.assertIn('--bg:#fcfcfc;', CSS)
+        self.assertIn('--bg:#09090b;', CSS)
+        self.assertIn('--card:#f1f1f2;', CSS)
+        self.assertIn('--card:#121215;', CSS)
+        self.assertIn('font-family:"Geist"', CSS)
+        self.assertIn('font-family:"Geist Mono"', CSS)
         prod = (ROOT / "PRODUCT.md").read_text()
         design = (ROOT / "DESIGN.md").read_text()
         self.assertIn("# Product: llm-bot admin", prod)
-        for key in ("#f5f5f6", "#141414", "action-primary", "text-secondary"):
+        for key in ("#fcfcfc", "#09090b", "action-primary", "text-secondary"):
             self.assertIn(key, design)
 
     def test_no_raw_colour_outside_token_declarations(self):
@@ -122,9 +124,9 @@ class ChromeAndControls(unittest.TestCase):
         self.assertIn('.in-hub .side .brand', CSS)
 
     def test_theme_meta_and_js_match_tokens(self):
-        self.assertIn('<meta name="theme-color" content="#f5f5f6"', HTML)
-        self.assertIn('<meta name="theme-color" content="#141414"', HTML)
-        self.assertIn('const BAR = { light: "#f5f5f6", dark: "#141414" };', JS)
+        self.assertIn('<meta name="theme-color" content="#fcfcfc"', HTML)
+        self.assertIn('<meta name="theme-color" content="#09090b"', HTML)
+        self.assertIn('const BAR = { light: "#fcfcfc", dark: "#09090b" };', JS)
 
     def test_existing_capabilities_stay_reachable(self):
         for need in ("Signal bot settings", "Provider", "Tools", "People", "Account and groups", "Behaviour", "Light / dark", "Install app"):

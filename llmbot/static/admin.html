@@ -9,37 +9,39 @@
 <link rel="icon" href="/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <!-- the phone's status bar takes the page's background; the in-page theme switch rewrites both (syncThemeColor) -->
-<meta name="theme-color" content="#f5f5f6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fcfcfc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)">
 <style>
+@font-face{font-family:"Geist";src:url("/fonts/Geist.woff2") format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Geist Mono";src:url("/fonts/GeistMono.woff2") format("woff2");font-weight:400 600;font-style:normal;font-display:swap}
 :root{color-scheme:light;
---font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
---font-d:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",system-ui,sans-serif;
---font-m:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
---r:14px;--r-s:8px;--ease:cubic-bezier(.23,1,.32,1);
---bg:#f5f5f6;--elev:#ffffff;--zone:#f1f1f3;--side:#efeff1;--bg2:rgba(20,20,20,.06);--card:#ffffff;--card2:#fafafa;
---fg:#1c1c1e;--mut:#5f5f64;--line:rgba(20,20,20,.075);--line2:rgba(20,20,20,.13);
---acc:#0066cc;--accfg:#ffffff;--accsoft:rgba(0,102,204,.10);--acc2:#0055aa;
---action:#1a1a1a;--action-ink:#ffffff;--action-hover:#2c2c2e;
---sel:rgba(20,20,20,.08);--segon:#ffffff;--swtrack:#d6d6d9;--thumb:#ffffff;--scrim:rgba(20,20,20,.45);--paper:#ffffff;
---ok:#186f3b;--okb:rgba(24,111,59,.11);--warn:#9a4d00;--warnb:rgba(154,77,0,.11);--bad:#bd261f;--badb:rgba(189,38,31,.10);
---run:#0066cc;--runb:rgba(0,102,204,.10);--idle:#5f5f64;--idleb:rgba(20,20,20,.06)}
+--font:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+--font-d:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+--font-m:"Geist Mono",ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+--r:12px;--r-s:8px;--ease:cubic-bezier(.23,1,.32,1);
+--bg:#fcfcfc;--elev:#fcfcfc;--zone:#f2f2f4;--side:#f5f5f5;--bg2:rgba(9,9,11,.06);--card:#f1f1f2;--card2:#f5f5f5;
+--fg:#09090b;--mut:#52525b;--dim:#63636e;--line:rgba(9,9,11,.08);--line2:rgba(9,9,11,.15);
+--acc:#09090b;--accfg:#fafafa;--accsoft:rgba(9,9,11,.085);--acc2:#27272a;
+--action:#09090b;--action-ink:#fafafa;--action-hover:#27272a;
+--sel:rgba(9,9,11,.085);--segon:#fcfcfc;--swtrack:#d4d4d8;--thumb:#fcfcfc;--scrim:rgba(9,9,11,.45);--paper:#ffffff;
+--ok:#166534;--okb:rgba(22,101,52,.10);--warn:#92400e;--warnb:rgba(146,64,14,.11);--bad:#b91c1c;--badb:rgba(185,28,28,.10);
+--run:#09090b;--runb:rgba(9,9,11,.085);--idle:#52525b;--idleb:rgba(9,9,11,.06)}
 :root[data-theme="dark"]{color-scheme:dark;
---bg:#141414;--elev:#1d1d1d;--zone:#181818;--side:#141414;--bg2:rgba(255,255,255,.07);--card:#1a1a1a;--card2:#202020;
---fg:#f2f2f2;--mut:#a3a3a7;--line:rgba(255,255,255,.065);--line2:rgba(255,255,255,.11);
---acc:#64d2ff;--accfg:#0b0b0b;--accsoft:rgba(100,210,255,.14);--acc2:#8adeff;
---action:#f0f0f0;--action-ink:#141414;--action-hover:#ffffff;
---sel:rgba(255,255,255,.10);--segon:rgba(255,255,255,.10);--swtrack:#3a3a3c;--thumb:#f2f2f2;--scrim:rgba(0,0,0,.6);--paper:#ffffff;
---ok:#4cc38a;--okb:rgba(76,195,138,.13);--warn:#e8a13d;--warnb:rgba(232,161,61,.14);--bad:#ff6b63;--badb:rgba(255,107,99,.13);
---run:#64d2ff;--runb:rgba(100,210,255,.14);--idle:#a3a3a7;--idleb:rgba(255,255,255,.07)}
+--bg:#09090b;--elev:#121215;--zone:#0e0e11;--side:#050505;--bg2:#1b1b1f;--card:#121215;--card2:#16161a;
+--fg:#fafafa;--mut:#a1a1aa;--dim:#82828c;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);
+--acc:#fafafa;--accfg:#09090b;--accsoft:rgba(255,255,255,.09);--acc2:#e4e4e7;
+--action:#fafafa;--action-ink:#09090b;--action-hover:#e4e4e7;
+--sel:rgba(255,255,255,.09);--segon:#1b1b1f;--swtrack:#3f3f46;--thumb:#fafafa;--scrim:rgba(0,0,0,.62);--paper:#ffffff;
+--ok:#22c55e;--okb:rgba(34,197,94,.12);--warn:#f59e0b;--warnb:rgba(245,158,11,.13);--bad:#f87171;--badb:rgba(248,113,113,.13);
+--run:#fafafa;--runb:rgba(255,255,255,.09);--idle:#a1a1aa;--idleb:rgba(255,255,255,.07)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
---bg:#141414;--elev:#1d1d1d;--zone:#181818;--side:#141414;--bg2:rgba(255,255,255,.07);--card:#1a1a1a;--card2:#202020;
---fg:#f2f2f2;--mut:#a3a3a7;--line:rgba(255,255,255,.065);--line2:rgba(255,255,255,.11);
---acc:#64d2ff;--accfg:#0b0b0b;--accsoft:rgba(100,210,255,.14);--acc2:#8adeff;
---action:#f0f0f0;--action-ink:#141414;--action-hover:#ffffff;
---sel:rgba(255,255,255,.10);--segon:rgba(255,255,255,.10);--swtrack:#3a3a3c;--thumb:#f2f2f2;--scrim:rgba(0,0,0,.6);--paper:#ffffff;
---ok:#4cc38a;--okb:rgba(76,195,138,.13);--warn:#e8a13d;--warnb:rgba(232,161,61,.14);--bad:#ff6b63;--badb:rgba(255,107,99,.13);
---run:#64d2ff;--runb:rgba(100,210,255,.14);--idle:#a3a3a7;--idleb:rgba(255,255,255,.07)}}
+--bg:#09090b;--elev:#121215;--zone:#0e0e11;--side:#050505;--bg2:#1b1b1f;--card:#121215;--card2:#16161a;
+--fg:#fafafa;--mut:#a1a1aa;--dim:#82828c;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);
+--acc:#fafafa;--accfg:#09090b;--accsoft:rgba(255,255,255,.09);--acc2:#e4e4e7;
+--action:#fafafa;--action-ink:#09090b;--action-hover:#e4e4e7;
+--sel:rgba(255,255,255,.09);--segon:#1b1b1f;--swtrack:#3f3f46;--thumb:#fafafa;--scrim:rgba(0,0,0,.62);--paper:#ffffff;
+--ok:#22c55e;--okb:rgba(34,197,94,.12);--warn:#f59e0b;--warnb:rgba(245,158,11,.13);--bad:#f87171;--badb:rgba(248,113,113,.13);
+--run:#fafafa;--runb:rgba(255,255,255,.09);--idle:#a1a1aa;--idleb:rgba(255,255,255,.07)}}
 
 *{box-sizing:border-box}
 html{scroll-padding-top:16px}
@@ -51,7 +53,7 @@ h3{font-size:17px;font-weight:600;letter-spacing:-.012em}
 p{margin:0}
 code{font:12.5px var(--font-m);letter-spacing:0;background:var(--bg2);border-radius:6px;padding:1px 6px}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
-.num{font-variant-numeric:tabular-nums}
+.num{font-family:var(--font-m);font-variant-numeric:tabular-nums}
 .muted{color:var(--mut)}
 [hidden]{display:none!important}
 
@@ -127,7 +129,7 @@ input::placeholder,textarea::placeholder{color:var(--mut);opacity:.8}
 main{padding:34px 36px 140px;max-width:880px;width:100%}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap}
 .head p{color:var(--mut);margin-top:6px;max-width:56ch}
-.fold{background:var(--card);border:1px solid var(--line);border-radius:var(--r-s);padding:0 14px}
+.fold{background:transparent;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;padding:0}
 .fold summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:14px;color:var(--fg)}
 .fold p{padding:0 0 14px}
 section.page{display:none;gap:16px;animation:in .22s var(--ease)}
@@ -148,17 +150,17 @@ section.page.on{display:grid}
 .banner.warn{background:var(--warnb);color:var(--fg)}.banner.bad{background:var(--badb);color:var(--fg)}.banner.ok{background:var(--okb);color:var(--fg)}
 .banner b{font-weight:600}
 
-/* tool and people lists */
-.tools{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-.tools h4{margin:0;padding:12px 20px 8px;font-size:13px;font-weight:600;color:var(--mut);background:var(--card2);border-bottom:1px solid var(--line)}
-.tool{padding:14px 20px;display:grid;gap:10px;border-top:1px solid var(--line)}
+/* tool and people lists: Open Canvas hairlines */
+.tools{background:transparent;border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;overflow:visible}
+.tools h4{margin:0;padding:12px 0 8px;font-size:13px;font-weight:600;color:var(--mut);background:transparent;border-bottom:1px solid var(--line)}
+.tool{padding:14px 0;display:grid;gap:10px;border-top:1px solid var(--line)}
 .tools h4+.tool{border-top:0}
 .tool .top{display:flex;gap:14px;align-items:center}
 .tool .txt{flex:1;min-width:0}
 .tool .name{font-weight:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .tool .name .pill{white-space:normal}
 .tool .help{margin-top:1px}
-.person{padding:12px 20px;display:flex;gap:14px;align-items:center;border-top:1px solid var(--line)}
+.person{padding:12px 0;display:flex;gap:14px;align-items:center;border-top:1px solid var(--line)}
 .person .av{flex:none;width:56px;height:56px;border-radius:50%;background:var(--zone);display:grid;place-items:center;overflow:hidden;font-weight:600;font-size:18px;color:var(--mut)}
 .person .av img{width:100%;height:100%;object-fit:cover}
 .person .txt{flex:1;min-width:0}
@@ -369,7 +371,7 @@ function confirmBox(title, text, okLabel, danger) {
 }
 
 /* ---------- theme ---------- */
-const BAR = { light: "#f5f5f6", dark: "#141414" };   // the page background, for the phone's status bar
+const BAR = { light: "#fcfcfc", dark: "#09090b" };   // the page background, for the phone's status bar
 function syncThemeColor() {
   const t = document.documentElement.dataset.theme;
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = BAR[t || (m.media.includes("dark") ? "dark" : "light")];
