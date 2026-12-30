@@ -20,6 +20,7 @@ from llmbot.reminders import ReminderService
 from llmbot import runtime_config
 from llmbot.startup import StartupAnnouncer
 from llmbot.store import Store
+from llmbot.whatsapp_chat import WhatsAppChats
 
 ROOT = Path(__file__).parent
 
@@ -107,6 +108,7 @@ def main() -> None:
     bot.register(ReminderService(store, settings))  # posts the reminders that come due, also after a restart
     bot.register(ChangelogService(store, live, llm, gpu_pause=handler.pause))  # announces the bot's fixed tickets
     bot.register(DeployService(store, live, llm, gpu_pause=handler.pause))  # tells the groups what each deploy changed
+    bot.register(WhatsAppChats(store, live, handler))  # reads the (whatsapp) project chats and feeds the handler
     if settings.announce_startup:
         # handle_ready runs once, after the groups are resolved: the announcement
         # can then name the model that actually serves it

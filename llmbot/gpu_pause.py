@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 
 import httpx
 from signalbot import ReadyHandler, SendMessage
 
-from llmbot import deploys
+from llmbot import deploys, whatsapp
 from llmbot.config import message
 
 logger = logging.getLogger("llmbot.gpu_pause")
@@ -75,7 +76,12 @@ class GpuPause(ReadyHandler):
             )
             text = message(self.settings, "msg_gpu_back", project=proj)
             try:
-                await bot.messages.send(SendMessage(text=text), chat_id)
+                if chat_id.startswith(deploys.WA_PREFIX):
+                    await whatsapp.send(chat_id[len(deploys.WA_PREFIX):], text,
+                                        os.environ.get("WHATSAPP_CDP") or "http://127.0.0.1:9222",
+                                        os.environ.get("WHATSAPP_ACCOUNT", ""))
+                else:
+                    await bot.messages.send(SendMessage(text=text), chat_id)
             except Exception as e:
                 logger.warning("back message to %s failed: %s", chat_id[:12], type(e).__name__)
         self.told.clear()

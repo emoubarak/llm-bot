@@ -2,7 +2,7 @@
 
 # llm-bot
 
-**Self-hosted AI assistant for Signal groups (chat summaries, voice transcription, image gen/edit, web search, reminders) + WhatsApp deploy notifications.**
+**Self-hosted AI assistant for Signal groups and WhatsApp project chats (chat summaries, voice transcription, image gen/edit, web search, reminders, GitHub issues) + deploy notifications.**
 
 [![Tests](https://github.com/mahdidaemon/llm-bot/actions/workflows/tests.yml/badge.svg)](https://github.com/mahdidaemon/llm-bot/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3a9bff)](LICENSE)
@@ -20,7 +20,7 @@
 - **Zero commands to memorize:** mention the bot by name in Signal; it decides when to summarize the thread, transcribe voice notes, search history, or look up the web.
 - **Action tools built in:** generate/edit images, set group reminders, and open GitHub issues from project chats.
 - **Model agnostic:** plug in any OpenAI-compatible or local endpoint separately for chat, images, and transcription.
-- **One-way WhatsApp deploy notes:** posts release summaries to your team WhatsApp group without reading or replying to chats.
+- **WhatsApp project chats:** posts release summaries and answers when called (by name, mention or reply) in your team's WhatsApp group, with its GitHub issue tools.
 
 ## Install
 
@@ -80,7 +80,7 @@ Say the bot's name (here `Jarvis`) anywhere in a message, mention it, reply to o
 | "jarvis put a hat on this photo" (replying to a photo, or attaching one) | Edits the photo |
 | "Jarvis combine our two photos" | Picks the images it saw in the conversation and combines them |
 | "Jarvis answer as a philosopher" | Adopts one of your personas (see below) |
-| (a deploy of a followed project) | Tells the group what changed: "🧪 app · test" then one line per visible change, "🚀 app · prod" once it is live. In a `(whatsapp)` feed, the same note goes to the WhatsApp chat of that name instead |
+| (a deploy of a followed project) | Tells the group what changed: "🧪 app · test" then one line per visible change, "🚀 app · prod" once it is live. In a `(whatsapp)` feed, the same note goes to the WhatsApp chat of that name instead; the bot also reads that chat and answers when called |
 | (a new version of a followed app on Google Play or the App Store) | A "📱 app" note (in French) saying a new Android or iOS version is out, with what changed since the previous one. Only a `release-android*` / `release-ios*` run whose upload step names the production track or App Review: internal and TestFlight builds reach testers only |
 | "Jarvis what changed in prod this week?" (in a group with deploy updates) | Reads that group's repositories on GitHub (`what_changed`): the deploys of the period with their changes, and the app versions sent to the stores |
 | "Jarvis open issues?" / "Jarvis what's blocking?" (in a project group) | Lists/searches GitHub issues (`list_issues`) or reports open PRs, failed CI runs and top issues (`project_status`) |
@@ -194,9 +194,9 @@ The model must support tool calls, which is what the bot drives its history, ima
 | `EMBED_MODEL`, `EMBED_BASE_URL` | empty | An embedding model (e.g. `embeddinggemma-2` on llama-swap; base URL defaults to `LOCAL_BASE_URL`): turns on `rank_members`, which answers "who is the most X" from what each member's messages mean, as a share of their messages, so the one who writes most does not win. Embeddings are kept in the database |
 | `CHANGELOG_REPO` | empty | A GitHub repository (`owner/name`, public): every ticket closed as done is announced in the groups with its link, as a satirical patch note in the bot's voice, within 10 minutes. Empty = off |
 | `CHANGELOG_CHATS` | the groups where the bot spoke in the last 30 days | Chats that get the patch notes, comma-separated |
-| `DEPLOY_FEEDS` | empty | Deploy updates and project groups: `Group: owner/repo, owner/repo` entries separated by `;` (one per line on the admin page; the first repository is the group's primary default). Linked Signal groups run in project mode (sober tone, GitHub issue/PR/CI tools, no fun-group faces or memes). After each successful run of a repository's `deploy*` workflow on `main` (prod) or `develop` (test), the bot tells that group what changed since the previous deploy, in plain French, within 3 minutes (a repository with no `deploy*` workflow falls back to tracking commits on `main`/`master`). Add `(satire)` to an entry for the bot's own voice. A prod deploy of what was already told in test is said in one or two lines; a deploy of docs, tests or CI alone is not told. Those groups never get the satirical ticket changelog. A workflow whose file name says `staging`, `test` or `preview` counts as a test deploy whatever its branch. Add `(whatsapp)` to post in the WhatsApp chat of that exact name instead (see `WHATSAPP_CDP`) |
+| `DEPLOY_FEEDS` | empty | Deploy updates and project groups: `Group: owner/repo, owner/repo` entries separated by `;` (one per line on the admin page; the first repository is the group's primary default). Linked Signal groups run in project mode (sober tone, GitHub issue/PR/CI tools, no fun-group faces or memes). After each successful run of a repository's `deploy*` workflow on `main` (prod) or `develop` (test), the bot tells that group what changed since the previous deploy, in plain French, within 3 minutes (a repository with no `deploy*` workflow falls back to tracking commits on `main`/`master`). Add `(satire)` to an entry for the bot's own voice. A prod deploy of what was already told in test is said in one or two lines; a deploy of docs, tests or CI alone is not told. Those groups never get the satirical ticket changelog. A workflow whose file name says `staging`, `test` or `preview` counts as a test deploy whatever its branch. Add `(whatsapp)` for a WhatsApp chat of that exact name instead: deploy notes go there and the bot reads it and answers when called (see `WHATSAPP_CDP`) |
 | `PROJECT_ISSUE_ACCESS` | `members` | Who can create or comment GitHub issues in project groups: `members` (owner and group members), `owner`, or `off` (also editable on the admin page) |
-| `WHATSAPP_CDP` | `http://127.0.0.1:9222` | For `(whatsapp)` deploy feeds: the DevTools port of ZapZap (WhatsApp Web, `QTWEBENGINE_REMOTE_DEBUGGING`) on the same machine, reached through `Network=host`. The note goes out from the WhatsApp account open there. The bot never starts ZapZap: closed or logged out, the note waits and goes at a later look (10 at most); a draft being typed in that chat also makes it wait |
+| `WHATSAPP_CDP` | `http://127.0.0.1:9222` | For `(whatsapp)` feeds: the DevTools port of ZapZap (WhatsApp Web, `QTWEBENGINE_REMOTE_DEBUGGING`) on the same machine, reached through `Network=host`. Notes and replies go out from the WhatsApp account open there, and the bot reads the group from its store without marking it read. The bot never starts ZapZap: closed or logged out, the note waits and goes at a later look (10 at most) and new messages are read when it is back; a draft being typed in that chat makes a note wait |
 | `WHATSAPP_ACCOUNT` | empty | The WhatsApp account that posts those notes, by phone number, when ZapZap has several open (one page per account; a hidden one is driven too). Empty = the first page |
 | `GITHUB_TOKEN` | empty | Reads and writes the repositories of `DEPLOY_FEEDS`: a fine-grained token (`Actions` and `Contents` read for deploy notes; add `Issues` R/W and `Pull requests` read for project tools), or `owner=token,owner=token` when repositories belong to several owners |
 | `KUMA_PUSH_URL` | empty | An [Uptime Kuma](https://github.com/louislam/uptime-kuma) push URL, called every minute with the state of signal-cli |
@@ -233,14 +233,14 @@ It fast-forwards to `origin/main` and rebuilds the bot; if the new version does 
 ## Scope
 
 - Owns: the bot in your Signal groups and private chats, its message history, reminders, spend report and admin page.
-- Does not: register the Signal number (you link it in signal-cli-rest-api), run a language model itself, or read WhatsApp. On WhatsApp it only posts deploy notes.
+- Does not: register the Signal number (you link it in signal-cli-rest-api) or run a language model itself. On WhatsApp it only acts in the `(whatsapp)` project chats: reads them and posts deploy notes, notes and replies there.
 
 ## Works with
 
 - Works with a local OpenAI-compatible server if `LOCAL_BASE_URL` is set. Without it, chat needs `CHAT_BASE_URL` or an OpenRouter key.
 - Works with a local speech server if `TRANSCRIBE_BASE_URL` is set. Without it, voice notes go to `TRANSCRIBE_MODEL` on the audio engine, or are not transcribed if that is empty.
 - Works with a GPU status URL (`GPU_BUSY_URL`) and an Uptime Kuma push URL if set. Without them, the bot never pauses and pushes no status.
-- Works with ZapZap (WhatsApp Web) for `(whatsapp)` deploy feeds. Closed or logged out, the note waits and is tried again a limited number of times.
+- Works with ZapZap (WhatsApp Web) for `(whatsapp)` feeds. Closed or logged out, deploy notes wait and are tried again a limited number of times; messages posted meanwhile are read when ZapZap is back (old requests are not answered, see `LATE_REPLY_MINUTES`).
 
 ## Data sources
 
@@ -255,7 +255,7 @@ External pages checked 2026-12-24.
 - Weather: [Open-Meteo API](https://open-meteo.com/en/terms), free for non-commercial use only.
 - GIFs: [Klipy API](https://docs.klipy.com/) with your key (100 requests per hour while the key is in testing).
 - Meme templates and images: [memegen.link API](https://api.memegen.link/docs/), called without a key.
-- WhatsApp posting (optional, off by default): WhatsApp Web driven inside ZapZap. The official [Groups API](https://developers.facebook.com/docs/whatsapp/cloud-api/groups) requires an Official Business Account and caps a group at 8 participants, and its docs do not say whether it can post to a group it did not create. The [WhatsApp terms](https://www.whatsapp.com/legal/terms-of-service) forbid auto-messaging, and the account can be suspended or banned.
+- WhatsApp posting and reading (optional, off by default): WhatsApp Web driven inside ZapZap for the `(whatsapp)` project chats. The official [Groups API](https://developers.facebook.com/docs/whatsapp/cloud-api/groups) requires an Official Business Account and caps a group at 8 participants, and its docs do not say whether it can post to a group it did not create. The [WhatsApp terms](https://www.whatsapp.com/legal/terms-of-service) forbid auto-messaging, and the account can be suspended or banned.
 
 ## How it works
 
@@ -289,7 +289,8 @@ llmbot/
   deploys.py            deploy and app release notes from GitHub workflows
   github_tools.py       project group GitHub tools: list/search/create/comment issues, PR/CI status
   changelog.py          a patch note for each closed ticket of a repository
-  whatsapp.py           posts a deploy note through WhatsApp Web (DevTools protocol)
+  whatsapp.py           WhatsApp Web through ZapZap's DevTools protocol: deploy notes, reading a chat
+  whatsapp_chat.py      two-way WhatsApp project chats: polls new messages, feeds the handler, replies
   checks.py             checks on a reply in code (addressee, language, length), one retry
   stats.py              per member counts, computed in code
   meaning.py            ranks members against a trait with embeddings

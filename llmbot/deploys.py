@@ -297,12 +297,15 @@ def repos_of(store: Store, chat_id: str) -> list[str]:
 
 
 def repos_for_chat(store: Store | None, settings, chat_id: str, chat_name: str | None = None) -> list[str]:
-    """Repositories linked to a Signal chat: direct match on live `deploy_feeds` first, then resolved
-    `deploy_chats` filtered by live `deploy_feeds` so removed repos drop immediately."""
+    """Repositories linked to a chat: direct match on live `deploy_feeds` first (Signal or WhatsApp), then
+    resolved `deploy_chats` filtered by live `deploy_feeds` so removed repos drop immediately."""
     feeds = parse_feeds(getattr(settings, "deploy_feeds", ""))
     name_low = (chat_name or "").strip().lower()
     for f in feeds:
-        if f.channel != "signal":
+        if f.channel == "whatsapp":
+            if chat_id == WA_PREFIX + f.chat or (
+                    chat_id.startswith(WA_PREFIX) and name_low and f.chat.strip().lower() == name_low):
+                return list(f.repos)
             continue
         if internal_id(f.chat) == chat_id or (name_low and f.chat.strip().lower() == name_low):
             return list(f.repos)
